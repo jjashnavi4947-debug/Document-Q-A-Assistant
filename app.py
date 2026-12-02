@@ -3,12 +3,13 @@ from pypdf import PdfReader
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
+import requests
 import re
 
 st.set_page_config(page_title="Document Q&A Assistant (RAG)", page_icon="📚", layout="centered")
 
 st.title("📚 Document Q&A Assistant (7-Step Naive RAG Pipeline)")
-st.write("Chunk documents, retrieve top-K context chunks via vector similarity, and generate grounded answers with strict hallucination guardrails.")
+st.write("Chunk documents, retrieve top-K context chunks via vector similarity, and generate concise, grounded answers with strict hallucination guardrails.")
 
 DEFAULT_BOOKNOOK_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books, and our mission is to help readers discover books they won't find on the shelves of big chain stores.
 
@@ -45,6 +46,29 @@ def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=300, overlap=
                 chunks.append({"source": source_name, "text": piece})
             start += max(1, chunk_size - min(overlap, chunk_size // 2))
         return chunks
+
+def generate_concise_llm_answer(question, context_text):
+    prompt = (
+        "Answer the question in ONE short, direct sentence using ONLY the context below. "
+        "Do NOT include extra background or paragraphs. "
+        "If the answer is not in the context, reply exactly: I don't know.\n\n"
+        f"Context:\n{context_text}\n\n"
+        f"Question: {question}\nAnswer:"
+    )
+    try:
+        resp = requests.post(
+            "https://pollinations.ai",
+            json={"messages": [{"role": "user", "content": prompt}], "model": "openai"},
+            timeout=12
+        )
+        if resp.status_code == 200 and resp.text.strip():
+            ans = resp.text.strip()
+            return ans.splitlines()[0].strip()
+    except Exception:
+        pass
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", context_text) if len(s.strip()) > 6]
+    q_words = set(re.findall(r"[a-zA-Z0-9.]+", question.lower())) - {"what", "is", "the", "of", "in", "a", "an", "for", "to", "how"}
+    return max(sentences, key=lambda s: len(q_words.intersection(set(re.findall(r"[a-zA-Z0-9.]+", s.lower()))))) if sentences else context_text
 
 with st.sidebar:
     st.header("⚙️ RAG Hyperparameters")
@@ -109,7 +133,10 @@ if all_chunks:
         if best_score < 0.08:
             st.warning("**Answer:** I don't know — the answer is not in the provided document context.")
         else:
-            st.success(f"**Answer:** {all_chunks[top_indices[0]]['text']}")
+            context_combined = "\n\n".join(all_chunks[i]["text"] for i in top_indices)
+            with st.spinner("Generating concise grounded answer..."):
+                concise_ans = generate_concise_llm_answer(user_q, context_combined)
+            st.success(f"**Answer:** {concise_ans}")
 
         st.subheader(f"🔍 Top-{k_val} Retrieved Context Chunks (Vector Similarity)")
         for rank, idx in enumerate(top_indices, 1):

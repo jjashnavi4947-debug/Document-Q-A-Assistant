@@ -35,8 +35,19 @@ def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=350, overlap=
                 start += max(1, chunk_size - overlap)
     return chunks
 
+def get_active_groq_model(client):
+    models = [m.id for m in client.models.list().data]
+    for preferred in ["llama-3.3-70b-versatile", "llama3-8b-8192", "llama3-70b-8192", "gemma2-9b-it"]:
+        if preferred in models:
+            return preferred
+    for m in models:
+        if "whisper" not in m and "guard" not in m:
+            return m
+    return models[0]
+
 def ask_groq_llm(api_key, question, context):
     client = Groq(api_key=api_key.strip())
+    active_model = get_active_groq_model(client)
     system_prompt = (
         "You are a strict document Q&A assistant. Answer the user's question in ONE short, exact sentence "
         "using ONLY the facts explicitly stated in the provided Context. "
@@ -44,7 +55,7 @@ def ask_groq_llm(api_key, question, context):
         "If the context does not directly answer the specific question asked, reply ONLY with: I don't know."
     )
     completion = client.chat.completions.create(
-        model="llama-3.1-8b-instant",
+        model=active_model,
         temperature=0.0,
         messages=[
             {"role": "system", "content": system_prompt},

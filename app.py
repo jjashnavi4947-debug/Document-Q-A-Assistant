@@ -8,7 +8,7 @@ import re
 st.set_page_config(page_title="Document Q&A Assistant (RAG)", page_icon="📚", layout="centered")
 
 st.title("📚 Document Q&A Assistant (7-Step Naive RAG Pipeline)")
-st.write("Chunk documents, retrieve top-K context chunks via vector similarity, and generate concise, grounded answers with strict hallucination guardrails.")
+st.write("Chunk documents, retrieve top-K context chunks via vector similarity, and extract concise, exact grounded answers with strict hallucination guardrails.")
 
 DEFAULT_BOOKNOOK_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books, and our mission is to help readers discover books they won't find on the shelves of big chain stores.
 
@@ -20,12 +20,12 @@ BookNook Plus is our paid membership program, priced at $39 per year. Members ge
 
 Our customer support team is available Monday through Saturday, 9:00 AM to 6:00 PM. You can reach us by email at support@booknook.com, through live chat on our website, or by phone at 1-800-555-0199."""
 
-def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=300, overlap=40):
+def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=350, overlap=50):
     if chunk_size >= 250:
         paragraphs = [p.strip() for p in text.strip().split("\n\n") if p.strip()]
         chunks = []
         for p in paragraphs:
-            if len(p) <= chunk_size + 80:
+            if len(p) <= chunk_size + 100:
                 chunks.append({"source": source_name, "text": p})
             else:
                 start = 0
@@ -47,29 +47,45 @@ def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=300, overlap=
         return chunks
 
 def extract_exact_answer(question, top_chunks):
-    stop_words = {"what", "is", "the", "of", "in", "a", "an", "for", "to", "how", "do", "does", "are", "your", "did", "with", "jashnavi", "jashnavis"}
-    q_tokens = [w for w in re.findall(r"[a-zA-Z0-9.]+", question.lower()) if w not in stop_words]
+    stop_words = {
+        "what", "is", "the", "of", "in", "a", "an", "for", "to", "how", "do", "does",
+        "are", "your", "did", "with", "when", "where", "who", "which", "much", "many",
+        "long", "take", "get", "can", "my", "her", "his", "their"
+    }
+    q_tokens = [w for w in re.findall(r"[a-zA-Z0-9]+", question.lower()) if w not in stop_words and len(w) > 1]
     if not q_tokens:
-        q_tokens = re.findall(r"[a-zA-Z0-9.]+", question.lower())
+        q_tokens = re.findall(r"[a-zA-Z0-9]+", question.lower())
 
     combined = "\n".join(c["text"] for c in top_chunks)
-    # Split by sentence boundaries, bullet points, or pipes
-    segments = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+|•|\|", combined) if len(s.strip()) > 5]
+    segments = [
+        s.strip(" -•|")
+        for s in re.split(r"(?<=[.!?])\s+|\n+|•|\||;", combined)
+        if len(s.strip(" -•|")) > 4
+    ]
     if not segments:
         return top_chunks[0]["text"]
 
     def score_seg(seg):
         s_low = seg.lower()
-        hits = sum(2 if re.search(rf"\b{re.escape(t)}\b", s_low) else (1 if t in s_low else 0) for t in q_tokens)
-        return hits
+        exact_hits = sum(3 for t in q_tokens if re.search(rf"\b{re.escape(t)}\b", s_low))
+        partial_hits = sum(1 for t in q_tokens if t in s_low)
+        length_bonus = 0.2 if len(seg) < 110 else 0.0
+        return exact_hits + partial_hits + length_bonus
 
     best_seg = max(segments, key=score_seg)
+
+    sub_clauses = [c.strip() for c in re.split(r",\s*(?=[A-Z0-9])|\s+-\s+|\(|\)", best_seg) if len(c.strip()) > 3]
+    if len(sub_clauses) > 1:
+        best_clause = max(sub_clauses, key=score_seg)
+        if score_seg(best_clause) >= score_seg(best_seg) - 0.5:
+            return best_clause
+
     return best_seg
 
 with st.sidebar:
     st.header("⚙️ RAG Hyperparameters")
-    chunk_size = st.slider("Chunk Size (characters)", min_value=50, max_value=500, value=300, step=50)
-    chunk_overlap = st.slider("Chunk Overlap", min_value=0, max_value=100, value=40, step=10)
+    chunk_size = st.slider("Chunk Size (characters)", min_value=50, max_value=500, value=350, step=50)
+    chunk_overlap = st.slider("Chunk Overlap", min_value=0, max_value=100, value=50, step=10)
     top_k = st.slider("Top-K Retrieved Chunks (k)", min_value=1, max_value=4, value=2)
 
 st.subheader("1️⃣ Knowledge Base Source (Built-in BookNook Doc or Upload PDF/TXT)")

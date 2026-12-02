@@ -35,19 +35,19 @@ def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=350, overlap=
                 start += max(1, chunk_size - overlap)
     return chunks
 
-def get_active_groq_model(client):
+def get_active_text_model(client):
     models = [m.id for m in client.models.list().data]
-    for preferred in ["llama-3.3-70b-versatile", "llama3-8b-8192", "llama3-70b-8192", "gemma2-9b-it"]:
-        if preferred in models:
-            return preferred
-    for m in models:
-        if "whisper" not in m and "guard" not in m:
-            return m
-    return models[0]
+    text_models = [
+        m for m in models
+        if any(k in m.lower() for k in ["llama", "qwen", "gemma", "mixtral", "deepseek"])
+        and "guard" not in m.lower()
+        and "vision" not in m.lower()
+    ]
+    return text_models[0] if text_models else "llama-3.3-70b-versatile"
 
 def ask_groq_llm(api_key, question, context):
     client = Groq(api_key=api_key.strip())
-    active_model = get_active_groq_model(client)
+    active_model = get_active_text_model(client)
     system_prompt = (
         "You are a strict document Q&A assistant. Answer the user's question in ONE short, exact sentence "
         "using ONLY the facts explicitly stated in the provided Context. "
@@ -111,15 +111,18 @@ if all_chunks:
     user_q = st.text_input("Enter your question:", value="" if sample_q == "Type my own question..." else sample_q)
 
     if user_q.strip():
-        if not groq_key.strip():
+        q_vec = vectorizer.transform([user_q])
+        scores = cosine_similarity(q_vec, doc_vectors).flatten()
+        k_val = min(top_k, len(all_chunks))
+        top_indices = np.argsort(scores)[::-1][:k_val]
+        best_score = scores[top_indices[0]]
+
+        if best_score < 0.05:
+            st.warning("**Answer:** I don't know — the answer is not in the provided document context.")
+        elif not groq_key.strip():
             st.error("Please enter your Groq API Key (gsk_...) in the left sidebar!")
         else:
-            q_vec = vectorizer.transform([user_q])
-            scores = cosine_similarity(q_vec, doc_vectors).flatten()
-            k_val = min(top_k, len(all_chunks))
-            top_indices = np.argsort(scores)[::-1][:k_val]
             context_text = "\n\n".join(all_chunks[i]["text"] for i in top_indices)
-
             try:
                 with st.spinner("Generating exact grounded answer..."):
                     ans = ask_groq_llm(groq_key, user_q, context_text)
@@ -130,7 +133,8 @@ if all_chunks:
             except Exception as e:
                 st.error(f"Groq API Error: {e}")
 
-            st.subheader(f"🔍 Top-{k_val} Retrieved Source Chunks")
-            for rank, idx in enumerate(top_indices, 1):
-                st.markdown(f"**Rank {rank}** — `{all_chunks[idx]['source']}` (Score: `{scores[idx]:.2f}`)")
-                st.caption(all_chunks[idx]["text"])
+        st.subheader(f"🔍 Top-{k_val} Retrieved Source Chunks")
+        for rank, idx in enumerate(top_indices, 1):
+            st.markdown(f"**Rank {rank}** — `{all_chunks[idx]['source']}` (Score: `{scores[idx]:.2f}`)")
+            st.caption(all_chunks[idx]["text"])
+            

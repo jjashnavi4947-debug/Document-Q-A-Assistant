@@ -50,7 +50,7 @@ def extract_exact_answer(question, top_chunks):
     stop_words = {
         "what", "is", "the", "of", "in", "a", "an", "for", "to", "how", "do", "does",
         "are", "your", "did", "with", "when", "where", "who", "which", "much", "many",
-        "long", "take", "get", "can", "my", "her", "his", "their"
+        "long", "take", "get", "can", "my", "her", "his", "their", "jashnavi", "jashnavis"
     }
     q_tokens = [w for w in re.findall(r"[a-zA-Z0-9]+", question.lower()) if w not in stop_words and len(w) > 1]
     if not q_tokens:
@@ -58,26 +58,25 @@ def extract_exact_answer(question, top_chunks):
 
     combined = "\n".join(c["text"] for c in top_chunks)
     segments = [
-        s.strip(" -•|")
-        for s in re.split(r"(?<=[.!?])\s+|\n+|•|\||;", combined)
-        if len(s.strip(" -•|")) > 4
+        s.strip(" -•")
+        for s in re.split(r"(?<=[.!?])\s+|\n+|•|;", combined)
+        if len(s.strip(" -•")) > 4
     ]
     if not segments:
         return top_chunks[0]["text"]
 
     def score_seg(seg):
         s_low = seg.lower()
-        exact_hits = sum(3 for t in q_tokens if re.search(rf"\b{re.escape(t)}\b", s_low))
-        partial_hits = sum(1 for t in q_tokens if t in s_low)
-        length_bonus = 0.2 if len(seg) < 110 else 0.0
-        return exact_hits + partial_hits + length_bonus
+        exact_hits = sum(10 for t in q_tokens if re.search(rf"\b{re.escape(t)}\b", s_low))
+        partial_hits = sum(2 for t in q_tokens if t in s_low)
+        return exact_hits + partial_hits
 
     best_seg = max(segments, key=score_seg)
 
-    sub_clauses = [c.strip() for c in re.split(r",\s*(?=[A-Z0-9])|\s+-\s+|\(|\)", best_seg) if len(c.strip()) > 3]
+    sub_clauses = [c.strip() for c in re.split(r"\(|\)", best_seg) if len(c.strip()) > 3]
     if len(sub_clauses) > 1:
         best_clause = max(sub_clauses, key=score_seg)
-        if score_seg(best_clause) >= score_seg(best_seg) - 0.5:
+        if score_seg(best_clause) >= score_seg(best_seg) and score_seg(best_clause) > 0:
             return best_clause
 
     return best_seg

@@ -3,8 +3,7 @@ from pypdf import PdfReader
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
-import requests
-import re
+from groq import Groq
 
 st.set_page_config(page_title="Document Q&A Assistant (RAG)", page_icon="📚", layout="centered")
 
@@ -37,28 +36,22 @@ def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=350, overlap=
     return chunks
 
 def ask_groq_llm(api_key, question, context):
-    url = "https://groq.com"
-    headers = {
-        "Authorization": f"Bearer {api_key.strip()}",
-        "Content-Type": "application/json"
-    }
+    client = Groq(api_key=api_key.strip())
     system_prompt = (
         "You are a strict document Q&A assistant. Answer the user's question in ONE short, exact sentence "
         "using ONLY the facts explicitly stated in the provided Context. "
         "Do NOT guess, extrapolate, or use outside knowledge. "
         "If the context does not directly answer the specific question asked, reply ONLY with: I don't know."
     )
-    payload = {
-        "model": "llama-3.1-8b-instant",
-        "temperature": 0.0,
-        "messages": [
+    completion = client.chat.completions.create(
+        model="llama-3.1-8b-instant",
+        temperature=0.0,
+        messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}
         ]
-    }
-    resp = requests.post(url, headers=headers, json=payload, timeout=15)
-    resp.raise_for_status()
-    return resp.json()["choices"][0]["message"]["content"].strip()
+    )
+    return completion.choices[0].message.content.strip()
 
 with st.sidebar:
     st.header("🔑 Groq API Key")

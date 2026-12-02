@@ -61,8 +61,9 @@ def extract_exact_answer(question, top_chunks):
     combined = "\n".join(c["text"] for c in top_chunks)
     combined_low = combined.lower()
 
-    # Strict Hallucination Guardrail: every important keyword in the question must appear in the context
-    if not q_tokens or not all(re.search(rf"\b{re.escape(t)}", combined_low) for t in q_tokens):
+    # Strict Hallucination Guardrail:
+    # 1. Must have keywords, and EVERY keyword in the question must appear in the context
+    if not q_tokens or not all(re.search(rf"\b{re.escape(t)}\b", combined_low) for t in q_tokens):
         return None
 
     segments = [
@@ -71,15 +72,23 @@ def extract_exact_answer(question, top_chunks):
         if len(s.strip(" -•")) > 4
     ]
     if not segments:
-        return top_chunks[0]["text"]
+        return None
+
+    # 2. The chosen segment itself must contain all keywords AND have a clean fact/value (not just a header/email)
+    valid_segments = [
+        s for s in segments
+        if all(re.search(rf"\b{re.escape(t)}\b", s.lower()) for t in q_tokens)
+        and "@" not in s
+        and "linkedin.com" not in s.lower()
+    ]
+    if not valid_segments:
+        return None
 
     def score_seg(seg):
         s_low = seg.lower()
-        exact_hits = sum(10 for t in q_tokens if re.search(rf"\b{re.escape(t)}\b", s_low))
-        partial_hits = sum(2 for t in q_tokens if t in s_low)
-        return exact_hits + partial_hits
+        return sum(10 for t in q_tokens if re.search(rf"\b{re.escape(t)}\b", s_low))
 
-    best_seg = max(segments, key=score_seg)
+    best_seg = max(valid_segments, key=score_seg)
     sub_clauses = [c.strip() for c in re.split(r"\(|\)|,", best_seg) if len(c.strip()) > 3]
     if len(sub_clauses) > 1:
         best_clause = max(sub_clauses, key=score_seg)
@@ -148,7 +157,7 @@ if all_chunks:
         best_score = scores[top_indices[0]]
 
         st.subheader("💡 Grounded RAG Answer")
-        exact_ans = extract_exact_answer(user_q, [all_chunks[i] for i in top_indices]) if best_score >= 0.08 else None
+        exact_ans = extract_exact_answer(user_q, [all_chunks[i] for i in top_indices]) if best_score >= 0.15 else None
         if not exact_ans:
             st.warning("**Answer:** I don't know — the answer is not in the provided document context.")
         else:

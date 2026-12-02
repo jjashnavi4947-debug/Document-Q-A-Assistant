@@ -20,6 +20,13 @@ BookNook Plus is our paid membership program, priced at $39 per year. Members ge
 
 Our customer support team is available Monday through Saturday, 9:00 AM to 6:00 PM. You can reach us by email at support@booknook.com, through live chat on our website, or by phone at 1-800-555-0199."""
 
+STOP_WORDS = {
+    "what", "is", "the", "of", "in", "a", "an", "for", "to", "how", "do", "does",
+    "are", "your", "did", "with", "when", "where", "who", "which", "much", "many",
+    "long", "take", "get", "can", "my", "her", "his", "their", "jashnavi", "jashnavis",
+    "just", "me", "tell", "about", "please"
+}
+
 def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=350, overlap=50):
     if chunk_size >= 250:
         paragraphs = [p.strip() for p in text.strip().split("\n\n") if p.strip()]
@@ -46,17 +53,18 @@ def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=350, overlap=
             start += max(1, chunk_size - min(overlap, chunk_size // 2))
         return chunks
 
-def extract_exact_answer(question, top_chunks):
-    stop_words = {
-        "what", "is", "the", "of", "in", "a", "an", "for", "to", "how", "do", "does",
-        "are", "your", "did", "with", "when", "where", "who", "which", "much", "many",
-        "long", "take", "get", "can", "my", "her", "his", "their", "jashnavi", "jashnavis"
-    }
-    q_tokens = [w for w in re.findall(r"[a-zA-Z0-9]+", question.lower()) if w not in stop_words and len(w) > 1]
-    if not q_tokens:
-        q_tokens = re.findall(r"[a-zA-Z0-9]+", question.lower())
+def get_keywords(question):
+    return [w for w in re.findall(r"[a-zA-Z0-9]+", question.lower()) if w not in STOP_WORDS and len(w) > 1]
 
+def extract_exact_answer(question, top_chunks):
+    q_tokens = get_keywords(question)
     combined = "\n".join(c["text"] for c in top_chunks)
+    combined_low = combined.lower()
+
+    # Strict Hallucination Guardrail: every important keyword in the question must appear in the context
+    if not q_tokens or not all(re.search(rf"\b{re.escape(t)}", combined_low) for t in q_tokens):
+        return None
+
     segments = [
         s.strip(" -•")
         for s in re.split(r"(?<=[.!?])\s+|\n+|•|;", combined)
@@ -72,8 +80,7 @@ def extract_exact_answer(question, top_chunks):
         return exact_hits + partial_hits
 
     best_seg = max(segments, key=score_seg)
-
-    sub_clauses = [c.strip() for c in re.split(r"\(|\)", best_seg) if len(c.strip()) > 3]
+    sub_clauses = [c.strip() for c in re.split(r"\(|\)|,", best_seg) if len(c.strip()) > 3]
     if len(sub_clauses) > 1:
         best_clause = max(sub_clauses, key=score_seg)
         if score_seg(best_clause) >= score_seg(best_seg) and score_seg(best_clause) > 0:
@@ -141,10 +148,10 @@ if all_chunks:
         best_score = scores[top_indices[0]]
 
         st.subheader("💡 Grounded RAG Answer")
-        if best_score < 0.08:
+        exact_ans = extract_exact_answer(user_q, [all_chunks[i] for i in top_indices]) if best_score >= 0.08 else None
+        if not exact_ans:
             st.warning("**Answer:** I don't know — the answer is not in the provided document context.")
         else:
-            exact_ans = extract_exact_answer(user_q, [all_chunks[i] for i in top_indices])
             st.success(f"**Answer:** {exact_ans}")
 
         st.subheader(f"🔍 Top-{k_val} Retrieved Context Chunks (Vector Similarity)")

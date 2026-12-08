@@ -56,7 +56,7 @@ def get_models(client):
 
 def clean_query(key, q):
     client = Groq(api_key=key.strip())
-    sys = "Fix misheard words and remove duplicate words (e.g. 'python's python lists' -> 'Python lists', rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag). Return ONLY the corrected question."
+    sys = "Fix misheard words and remove duplicate words (rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag). Return ONLY the corrected question."
     for m in get_models(client):
         try:
             r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=40, messages=[{"role": "system", "content": sys}, {"role": "user", "content": q}])
@@ -69,10 +69,10 @@ def clean_query(key, q):
 def ask_groq(key, q, ctx):
     client = Groq(api_key=key.strip())
     sys = (
-        "Output ONLY the exact direct answer from Context—NEVER repeat the question or question number (like Q1, Q185) and NEVER write filler words.\n"
-        "1. If Context has code for the asked question: output ONLY the exact ```python ``` block.\n"
-        "2. If Context has NO code: output ONLY ONE crisp sentence answering the question directly.\n"
-        "3. Only if Context does NOT answer the specific question asked, output ONLY: I don't know, this isn't in the document."
+        "Answer ONLY using facts from Context. NEVER repeat the question or question number (like Q2), NEVER use outside general knowledge, and NEVER write 'However, I can provide...'.\n"
+        "1. If Context has code for the question: output ONLY the exact ```python ``` block.\n"
+        "2. If Context explains the concept (even with different phrasing, like 'NumPy array vs Python list' for 'why use numpy instead of python lists'): output ONLY 1-2 crisp sentences from Context.\n"
+        "3. If Context has NO relevant answer at all, output ONLY: I don't know, this isn't in the document."
     )
     for m in get_models(client):
         try:
@@ -86,7 +86,7 @@ def ask_groq(key, q, ctx):
 with st.sidebar:
     st.header("🔑 Groq API Key")
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", type="password")
-    top_k = st.slider("Top-K Chunks", 3, 10, 7)
+    top_k = st.slider("Top-K Chunks", 5, 12, 10)
 
 mode = st.radio("Document Source:", ["Built-in BookNook Doc", "Upload PDF / TXT"], horizontal=True)
 blobs = (("__DEF__", DEFAULT_DOC.encode()),) if mode == "Built-in BookNook Doc" else tuple((f.name, f.getvalue()) for f in (st.file_uploader("Upload PDF or TXT", type=["pdf", "txt"], accept_multiple_files=True) or []))
@@ -159,10 +159,10 @@ if learned:
 
     if (search_btn or user_q.strip()) and user_q.strip():
         final_q = clean_query(groq_key, user_q) if (groq_key.strip() and q_mode == "🎙️ Voice-to-Text") else user_q
-        qw = [w for w in re.findall(r'\w+', final_q.lower()) if len(w) > 1 and w not in STOP]
+        qw = [w.rstrip('s') for w in re.findall(r'\w+', final_q.lower()) if len(w) > 1 and w not in STOP]
         if not qw:
             qw = [w for w in re.findall(r'\w+', final_q.lower()) if len(w) > 1]
-        kw = np.array([sum(1 for w in qw if re.search(rf'\b{re.escape(w)}\b', c["text"].lower())) / max(1, len(qw)) for c in chunks])
+        kw = np.array([sum(1 for w in qw if re.search(rf'\b{re.escape(w)}s?\b', c["text"].lower())) / max(1, len(qw)) for c in chunks])
         scores = 0.45 * (embs @ load_embedder().encode([final_q], normalize_embeddings=True)[0]) + 0.55 * kw
         top = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
         if scores[top[0]] < 0.12:

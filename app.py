@@ -1,5 +1,5 @@
 import streamlit as st
-import streamlit.components.v1 as components
+from streamlit_mic_recorder import mic_recorder
 from pypdf import PdfReader
 from sentence_transformers import SentenceTransformer
 import numpy as np
@@ -9,7 +9,7 @@ from groq import Groq
 
 st.set_page_config(page_title="Semantic Document Q&A (RAG)", page_icon="🧠", layout="centered")
 st.title("🧠 Semantic Document Q&A Assistant (RAG)")
-st.write("Understands the real meaning of your question—click Speak or type for instant grounded answers.")
+st.write("Understands the real meaning of your question—click Start Speaking or type for exact grounded answers.")
 
 if "reset_id" not in st.session_state:
     st.session_state.reset_id = 0
@@ -71,11 +71,23 @@ def build_semantic_index(file_blobs):
 def get_client(api_key):
     return Groq(api_key=api_key.strip())
 
+@st.cache_data(show_spinner=False)
+def transcribe_audio(api_key, audio_bytes):
+    client = get_client(api_key)
+    res = client.audio.transcriptions.create(
+        file=("speech.wav", audio_bytes),
+        model="whisper-large-v3-turbo",
+        language="en",
+        prompt="AI Engineering, RAG, Retrieval-Augmented Generation, LLM, Python, NumPy, Pandas, SQL, FAISS, Embeddings, Vectorization, LoRA, Transformers, MobileNetV2.",
+        temperature=0.0
+    )
+    return res.text.strip()
+
 def ask_llm(api_key, question, context):
     client = get_client(api_key)
     sys_msg = (
         "You are an intelligent semantic document Q&A assistant. Understand the true meaning and intent of the user's question, "
-        "even if they use different words, synonyms, or minor speech-to-text typos.\n"
+        "even if they use different words, synonyms, or minor typos.\n"
         "Answer ONLY using the related facts and code in the provided Context.\n"
         "1. If Context has code for the asked concept: give 1 short sentence + ONLY the exact ```python ``` code block.\n"
         "2. If Context has NO code: give ONLY the exact direct answer in 1-2 short sentences.\n"
@@ -116,77 +128,26 @@ if index_data:
     chunks, doc_embs = index_data
     embedder = load_embedder()
 
-    components.html("""
-    <div style="font-family:sans-serif; display:flex; align-items:center; gap:12px;">
-      <button id="micBtn" onclick="startMic()" style="background:linear-gradient(135deg,#4F46E5,#2563EB); color:white; border:none; padding:10px 20px; border-radius:8px; font-weight:600; cursor:pointer; font-size:14px; box-shadow:0 3px 8px rgba(37,99,235,0.3);">
-        🎙️ Speak Question
-      </button>
-      <span id="status" style="font-size:13px; color:#475569;">Click Speak — start talking as soon as button turns GREEN</span>
-    </div>
-    <script>
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      navigator.mediaDevices.getUserMedia({ audio: true }).then(s => s.getTracks().forEach(t => t.stop())).catch(() => {});
-    }
-    function startMic() {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { document.getElementById('status').innerText = 'Use Chrome/Edge for instant mic'; return; }
-      const rec = new SR();
-      rec.lang = 'en-IN';
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-      const btn = document.getElementById('micBtn');
-      const st = document.getElementById('status');
-      btn.style.background = '#D97706';
-      btn.innerText = '⏳ Opening Mic...';
-      st.innerText = 'Wait 0.2s...';
-      let finalTxt = '';
-      rec.onaudiostart = () => {
-        btn.style.background = 'linear-gradient(135deg,#059669,#10B981)';
-        btn.innerText = '🟢 SPEAK NOW!';
-        st.innerText = '🎙️ Mic is LIVE — speak from your first word!';
-      };
-      rec.onresult = (e) => {
-        let interim = '';
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          if (e.results[i].isFinal) finalTxt += e.results[i][0].transcript;
-          else interim += e.results[i][0].transcript;
-        }
-        st.innerText = '🗣️ ' + (finalTxt || interim);
-      };
-      rec.onend = () => {
-        btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
-        btn.innerText = '🎙️ Speak Question';
-        if (finalTxt.trim()) {
-          st.innerText = '✅ Heard: "' + finalTxt.trim() + '"';
-          const inputs = window.parent.document.querySelectorAll('input[type="text"]');
-          const qBox = inputs[inputs.length - 1];
-          if (qBox) {
-            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-            setter.call(qBox, finalTxt.trim());
-            qBox.dispatchEvent(new Event('input', { bubbles: true }));
-            qBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-          }
-        } else {
-          st.innerText = 'Click Speak — start talking when button turns GREEN';
-        }
-      };
-      rec.onerror = () => {
-        btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
-        btn.innerText = '🎙️ Speak Question';
-        st.innerText = 'Click Speak & try again';
-      };
-      rec.start();
-    }
-    </script>
-    """, height=50)
-
-    c1, c2 = st.columns([5, 1])
+    c1, c2 = st.columns([4, 1])
     with c1:
-        user_q = st.text_input("Enter or speak your question:", key=f"q_input_{st.session_state.reset_id}")
+        audio = mic_recorder(
+            start_prompt="🎙️ Start Speaking",
+            stop_prompt="⏹️ Stop & Ask",
+            just_once=True,
+            use_container_width=True,
+            key=f"mic_{st.session_state.reset_id}"
+        )
     with c2:
-        st.write("")
-        st.write("")
-        st.button("🔄 Reset", on_click=do_reset)
+        st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
+
+    spoken_val = ""
+    if audio and audio.get("bytes"):
+        if not groq_key.strip():
+            st.error("Enter Groq API Key in sidebar first!")
+        else:
+            spoken_val = transcribe_audio(groq_key, audio["bytes"])
+
+    user_q = st.text_input("⌨️ Or type / edit your question:", value=spoken_val, key=f"q_input_{st.session_state.reset_id}")
 
     if user_q.strip():
         q_emb = embedder.encode([user_q], normalize_embeddings=True)[0]

@@ -9,7 +9,7 @@ from groq import Groq
 
 st.set_page_config(page_title="Semantic Document Q&A (RAG)", page_icon="🧠", layout="centered")
 st.title("🧠 Semantic Document Q&A Assistant (RAG)")
-st.write("Upload any PDF/TXT or use the built-in BookNook document—speak or type your question.")
+st.write("Upload any PDF/TXT or use the built-in BookNook document—ask via Type or Voice-to-Text.")
 
 if "reset_id" not in st.session_state:
     st.session_state.reset_id = 0
@@ -19,11 +19,11 @@ def do_reset():
 
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 
-Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. International shipping takes 7 to 14 business days.
+Standard shipping takes 3 to 5 business days and is free on orders over $30. Orders under $30 have a flat shipping fee of $4.99. International shipping takes 7 to 14 business days.
 
 We accept returns within 30 days of delivery in original condition. Refunds appear within 5 to 7 business days. Digital e-book purchases are non-refundable.
 
-BookNook Plus costs \$39 per year and gives free shipping on all orders, early access to pre-orders, and a 10% discount on all print books.
+BookNook Plus costs $39 per year and gives free shipping on all orders, early access to pre-orders, and a 10% discount on all print books.
 
 Customer support is available Monday through Saturday, 9:00 AM to 6:00 PM at support@booknook.com or 1-800-555-0199."""
 
@@ -81,11 +81,9 @@ def get_models(client):
 def fix_voice_query(api_key, raw_q):
     client = get_client(api_key)
     prompt = (
-        "Clean up this spoken query:\n"
-        "1. If the speaker corrected themselves mid-sentence (e.g. 'what is rock no what is RAG'), keep ONLY their final corrected question.\n"
-        "2. Fix speech-to-text misheard AI/Python technical terms ('rock'/'rack'/'rag' -> 'RAG', 'yellamma'/'elm'/'llm' -> 'LLM', 'num pie' -> 'NumPy', 'pandas' -> 'Pandas', 'merge' -> 'merge').\n"
-        "3. Remove duplicate repeated phrases.\n"
-        "Return ONLY the clean final question, nothing else."
+        "Clean up this query: if the speaker corrected themselves mid-sentence, keep ONLY the final corrected question. "
+        "Fix misheard AI/Python terms (rock/rack/rag -> RAG, yellamma/elm/llm -> LLM, num pie -> NumPy). "
+        "Return ONLY the clean question, nothing else."
     )
     for m in get_models(client):
         try:
@@ -105,12 +103,10 @@ def fix_voice_query(api_key, raw_q):
 def ask_llm(api_key, question, context):
     client = get_client(api_key)
     sys_msg = (
-        "Output ONLY the bare, direct answer from the Context with ZERO extra or introductory words.\n"
-        "RULES:\n"
-        "1. NEVER write filler phrases like 'Based on the context', 'According to the document', 'Here is', or 'The answer is'.\n"
-        "2. If Context has code for the asked question: output ONLY the exact ```python ``` code block (no extra text).\n"
-        "3. If Context has NO code: output ONLY ONE crisp, direct sentence.\n"
-        "4. If the Context does NOT directly answer the specific question asked, output ONLY: I don't know, this isn't in the document."
+        "Output ONLY the bare, direct answer from Context with ZERO extra or introductory words. "
+        "If Context has code for the question: output ONLY the exact ```python ``` code block. "
+        "If Context has NO code: output ONLY ONE crisp direct sentence. "
+        "If Context does NOT directly answer the specific question, output ONLY: I don't know, this isn't in the document."
     )
     for m in get_models(client):
         try:
@@ -145,16 +141,24 @@ if learned:
     chunks, doc_embs = learned
     embedder = load_embedder()
 
-    c1, c2, c3 = st.columns([5, 1.3, 1.2])
+    input_method = st.radio("Choose Question Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], horizontal=True)
+
+    c1, c2 = st.columns([5, 1.2])
     with c1:
-        user_q = st.text_input("Ask a question:", key=f"q_input_{st.session_state.reset_id}")
+        user_q = st.text_input("Your Question:", key=f"q_input_{st.session_state.reset_id}")
     with c2:
         st.write("")
         st.write("")
+        st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
+
+    if input_method == "🎙️ Voice-to-Text":
         components.html("""
-        <button id="sBtn" onclick="oneClickSpeak()" style="width:100%; background:linear-gradient(135deg,#4F46E5,#2563EB); color:white; border:none; padding:9px 8px; border-radius:8px; font-weight:600; cursor:pointer; font-size:13px;">
-          🎙️ Speak
-        </button>
+        <div style="display:flex; align-items:center; gap:10px; font-family:sans-serif;">
+          <button id="sBtn" onclick="oneClickSpeak()" style="background:linear-gradient(135deg,#4F46E5,#2563EB); color:white; border:none; padding:9px 18px; border-radius:8px; font-weight:600; cursor:pointer; font-size:13px;">
+            🎙️ Speak Now
+          </button>
+          <span id="vStat" style="font-size:13px; color:#475569;">Click Speak Now and ask in English</span>
+        </div>
         <script>
         let activeRec = null;
         let stopTimer = null;
@@ -167,16 +171,18 @@ if learned:
         }
         function oneClickSpeak() {
           const btn = document.getElementById('sBtn');
+          const st = document.getElementById('vStat');
           if (activeRec) { try { activeRec.stop(); } catch(e) {} return; }
           const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-          if (!SR) { alert('Use Chrome or Edge'); return; }
+          if (!SR) { st.innerText = 'Use Chrome or Edge'; return; }
           const rec = new SR();
           activeRec = rec;
           rec.lang = 'en-IN';
           rec.continuous = true;
           rec.interimResults = true;
           btn.style.background = '#059669';
-          btn.innerText = '🟢 Listening';
+          btn.innerText = '🟢 Listening...';
+          st.innerText = 'Speak clearly...';
           let finalParts = [];
           let lastInterim = '';
           rec.onresult = (e) => {
@@ -185,16 +191,18 @@ if learned:
               if (e.results[i].isFinal) finalParts.push(e.results[i][0].transcript.trim());
               else lastInterim += e.results[i][0].transcript;
             }
+            st.innerText = '🗣️ ' + (finalParts.join(' ') + ' ' + lastInterim).trim();
             clearTimeout(stopTimer);
             stopTimer = setTimeout(() => { try { rec.stop(); } catch(err) {} }, 1500);
           };
           rec.onend = () => {
             clearTimeout(stopTimer);
             btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
-            btn.innerText = '🎙️ Speak';
+            btn.innerText = '🎙️ Speak Now';
             activeRec = null;
             const spoken = (finalParts.join(' ') + ' ' + lastInterim).trim();
             if (spoken) {
+              st.innerText = '✅ Converted to text: "' + spoken + '"';
               const inputs = window.parent.document.querySelectorAll('input[type="text"]');
               const qBox = inputs[inputs.length - 1];
               if (qBox) { qBox.focus(); setVal(qBox, spoken); }
@@ -203,20 +211,16 @@ if learned:
           rec.onerror = () => {
             clearTimeout(stopTimer);
             btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
-            btn.innerText = '🎙️ Speak';
+            btn.innerText = '🎙️ Speak Now';
             activeRec = null;
           };
           rec.start();
         }
         </script>
-        """, height=42)
-    with c3:
-        st.write("")
-        st.write("")
-        st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
+        """, height=46)
 
     if user_q.strip():
-        clean_q = fix_voice_query(groq_key, user_q) if groq_key.strip() else user_q
+        clean_q = fix_voice_query(groq_key, user_q) if (groq_key.strip() and input_method == "🎙️ Voice-to-Text") else user_q
         q_emb = embedder.encode([clean_q], normalize_embeddings=True)[0]
         sem_scores = doc_embs @ q_emb
         q_words = [w for w in re.findall(r'\w+', clean_q.lower()) if len(w) > 1]
@@ -225,8 +229,3 @@ if learned:
             for c in chunks
         ])
         scores = 0.5 * sem_scores + 0.5 * kw_scores
-        top_idx = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
-
-        if scores[top_idx[0]] < 0.15:
-            st.warning("**Answer:** I don't know, this isn't in the document.")
-        elif not groq_key.strip():

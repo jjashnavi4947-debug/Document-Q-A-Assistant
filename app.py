@@ -107,6 +107,14 @@ if learned:
         </div>
         <script>
         let rec=null, tmr=null;
+        function fillReact(box, val){
+          const lastVal = box.value;
+          box.value = val;
+          const event = new Event('input', { bubbles: true });
+          const tracker = box._valueTracker;
+          if (tracker) tracker.setValue(lastVal);
+          box.dispatchEvent(event);
+        }
         function go(){
           const b=document.getElementById('b'), s=document.getElementById('s');
           if(rec){try{rec.stop();}catch(e){}return;}
@@ -128,14 +136,13 @@ if learned:
             clearTimeout(tmr); b.style.background='linear-gradient(135deg,#4F46E5,#2563EB)'; b.innerText='🎙️ Speak Now'; rec=null;
             const txt=(parts.join(' ')+' '+inter).trim();
             if(txt){
-              s.innerText='🗣️ '+txt;
+              s.innerText='✅ '+txt;
               const box=[...window.parent.document.querySelectorAll('input[type="text"]')].pop();
               if(box){
-                Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(box,txt);
-                box.dispatchEvent(new Event('input',{bubbles:true}));
-                box.dispatchEvent(new Event('change',{bubbles:true}));
+                box.focus();
+                fillReact(box, txt);
                 const btn=[...window.parent.document.querySelectorAll('button')].find(x=>x.innerText.includes('Search'));
-                setTimeout(()=>{if(btn)btn.click();},150);
+                setTimeout(()=>{if(btn)btn.click();},200);
               }
             }
           };

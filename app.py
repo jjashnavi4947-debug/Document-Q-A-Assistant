@@ -21,6 +21,13 @@ BookNook Plus is our paid membership program, priced at \$39 per year. Members g
 
 Our customer support team is available Monday through Saturday, 9:00 AM to 6:00 PM. You can reach us by email at support@booknook.com, through live chat on our website, or by phone at 1-800-555-0199."""
 
+NOISE_WORDS = [
+    "what", "are", "the", "a", "an", "of", "to", "in", "for", "on", "with",
+    "how", "would", "you", "do", "does", "did", "can", "could", "should",
+    "between", "and", "or", "it", "its", "this", "that", "there", "their",
+    "from", "by", "at", "as", "be", "been", "being", "have", "has", "had"
+]
+
 def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=900, overlap=150):
     blocks = re.split(r'(?=\nQ\d+\.|\nTask \d+:)', text.strip())
     chunks = []
@@ -81,7 +88,7 @@ with st.sidebar:
     st.header("🔑 Groq API Key")
     default_key = st.secrets.get("GROQ_API_KEY", "") if hasattr(st, "secrets") else ""
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", value=default_key, type="password")
-    top_k = st.slider("Top-K Chunks (k)", min_value=1, max_value=4, value=3)
+    top_k = st.slider("Top-K Chunks (k)", min_value=1, max_value=4, value=4)
 
 source_mode = st.radio(
     "Choose Document Source:",
@@ -107,7 +114,11 @@ else:
 
 if all_chunks:
     corpus = [c["text"] for c in all_chunks]
-    vectorizer = TfidfVectorizer(stop_words=None, token_pattern=r"\S+", ngram_range=(1, 2))
+    vectorizer = TfidfVectorizer(
+        stop_words=NOISE_WORDS,
+        token_pattern=r"[a-zA-Z0-9_]+|==|!=|<=|>=",
+        ngram_range=(1, 2)
+    )
     doc_vectors = vectorizer.fit_transform(corpus)
 
     sample_q = st.selectbox(

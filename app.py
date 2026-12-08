@@ -1,5 +1,4 @@
-3import streamlit as st
-import streamlit.components.v1 as components
+import streamlit as st
 from pypdf import PdfReader
 from sentence_transformers import SentenceTransformer
 import numpy as np
@@ -49,6 +48,17 @@ def learn_doc(blobs):
         chunks.extend(chunk_text(txt, "BookNook_Policy.txt" if name == "__DEF__" else name))
     return (chunks, load_embedder().encode([c["text"] for c in chunks], normalize_embeddings=True)) if chunks else None
 
+@st.cache_data(show_spinner=False)
+def speech_to_text(key, audio_bytes, audio_name):
+    client = Groq(api_key=key.strip())
+    res = client.audio.transcriptions.create(
+        file=(audio_name, audio_bytes),
+        model="whisper-large-v3-turbo",
+        prompt="AI Engineering, RAG, Retrieval-Augmented Generation, LLM, Large Language Model, Python, NumPy, Pandas, SQL, FAISS, Embeddings, LoRA, Transformers.",
+        temperature=0.0
+    )
+    return res.text.strip()
+
 def ask_groq(key, q, ctx):
     client = Groq(api_key=key.strip())
     sys = "Output ONLY the bare direct answer from Context with ZERO filler words. If Context has code: output ONLY the ```python ``` block. If no code: output ONLY ONE crisp sentence. If Context does not directly answer the question, output ONLY: I don't know, this isn't in the document."
@@ -74,35 +84,19 @@ learned = learn_doc(blobs) if blobs else None
 if learned:
     chunks, embs = learned
     q_mode = st.radio("Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], horizontal=True)
+    user_q = ""
     c1, c2 = st.columns([5, 1.2])
-    with c1:
-        user_q = st.text_input("Your Question:", key=f"q_{st.session_state.reset_id}")
     with c2:
         st.write(""); st.write("")
         st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
-
-    if q_mode == "🎙️ Voice-to-Text":
-        components.html("""
-        <div style="display:flex;align-items:center;gap:10px;font-family:sans-serif;">
-          <button id="b" onclick="go()" style="background:#2563EB;color:#fff;border:none;padding:9px 18px;border-radius:8px;font-weight:600;cursor:pointer;">🎙️ Speak Now</button>
-          <span id="s" style="font-size:13px;color:#475569;">Click Speak Now</span>
-        </div>
-        <script>
-        function go(){
-          const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-          if(!SR){document.getElementById('s').innerText='Use Chrome/Edge';return;}
-          const r = new SR(); r.lang='en-US'; r.interimResults=false;
-          document.getElementById('b').innerText='🟢 Listening...';
-          r.onresult=(e)=>{
-            const t=e.results[0][0].transcript.trim();
-            document.getElementById('s').innerText='✅ "'+t+'"';
-            const box=[...window.parent.document.querySelectorAll('input[type="text"]')].pop();
-            if(box){Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(box,t);box.dispatchEvent(new Event('input',{bubbles:true}));box.focus();box.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));box.blur();}
-          };
-          r.onend=()=>{document.getElementById('b').innerText='🎙️ Speak Now';};
-          r.start();
-        }
-        </script>""", height=44)
+    with c1:
+        if q_mode == "⌨️ Type Question":
+            user_q = st.text_input("Your Question:", key=f"t_{st.session_state.reset_id}")
+        else:
+            audio = st.audio_input("Click mic → speak full sentence → stop:", key=f"v_{st.session_state.reset_id}")
+            if audio and groq_key.strip():
+                spoken = speech_to_text(groq_key, audio.getvalue(), audio.name)
+                user_q = st.text_input("🗣️ Recognized Text:", value=spoken, key=f"vq_{st.session_state.reset_id}")
 
     if user_q.strip():
         qw = [w for w in re.findall(r'\w+', user_q.lower()) if len(w) > 1]

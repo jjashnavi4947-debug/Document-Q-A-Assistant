@@ -46,11 +46,6 @@ def chunk_text(text, src="BookNook_Policy.txt", size=900, overlap=150):
                     chunks.append({"source": src, "text": piece})
     return chunks
 
-def get_model(client):
-    ids = [m.id for m in client.models.list().data]
-    llamas = [m for m in ids if "llama" in m.lower() and "guard" not in m.lower() and "vision" not in m.lower()]
-    return llamas[0] if llamas else "llama-3.3-70b-versatile"
-
 def transcribe_voice(api_key, audio):
     client = Groq(api_key=api_key.strip())
     res = client.audio.transcriptions.create(
@@ -69,13 +64,18 @@ def ask_llm(api_key, question, context):
         "Answer ONLY from Context. If Context has code for the question, give 1 short sentence + ONLY the exact ```python ``` code block. "
         "If Context has no code, give ONLY 1-2 short direct sentences. If unrelated, reply ONLY: I don't know."
     )
-    res = client.chat.completions.create(
-        model=get_model(client),
-        temperature=0.0,
-        max_tokens=350,
-        messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
-    )
-    return res.choices[0].message.content.strip()
+    for model_name in ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]:
+        try:
+            res = client.chat.completions.create(
+                model=model_name,
+                temperature=0.0,
+                max_tokens=350,
+                messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
+            )
+            return res.choices[0].message.content.strip()
+        except Exception:
+            continue
+    return "I don't know."
 
 with st.sidebar:
     st.header("🔑 Groq API Key")
@@ -133,5 +133,5 @@ if chunks:
 
         st.subheader("🔍 Retrieved Source Chunks")
         for r, i in enumerate(top_idx, 1):
-            st.markdown(f"**Rank {r}** — `{chunks[i]['source']}` (`{scores[i]:.2f}`)")
+            st.markdown(f"**Rank {r}** — {chunks[i]['source']} ({scores[i]:.2f})")
             st.caption(chunks[i]["text"])

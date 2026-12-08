@@ -82,7 +82,7 @@ def fix_voice_query(api_key, raw_q):
     client = get_client(api_key)
     prompt = (
         "Clean up this query: if the speaker corrected themselves mid-sentence, keep ONLY the final corrected question. "
-        "Fix misheard AI/Python terms (rock/rack/rag -> RAG, yellamma/elm/llm -> LLM, num pie -> NumPy). "
+        "Fix misheard AI/Python terms (rock/rack/rag/mick -> RAG, yellamma/elm/llm -> LLM, num pie -> NumPy). "
         "Return ONLY the clean question, nothing else."
     )
     for m in get_models(client):
@@ -228,4 +228,3 @@ if learned:
         q_emb = embedder.encode([clean_q], normalize_embeddings=True)[0]
         sem_scores = doc_embs @ q_emb
         q_words = [w for w in re.findall(r'\w+', clean_q.lower()) if len(w) > 1]
-        kw_scores = np.array([

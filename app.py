@@ -16,11 +16,11 @@ st.write("Upload any PDF/TXT or use the built-in BookNook document—type OR spe
 
 DEFAULT_BOOKNOOK_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books, and our mission is to help readers discover books they won't find on the shelves of big chain stores.
 
-Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. We also ship internationally to over 20 countries, with delivery times of 7 to 14 business days depending on the destination.
+Standard shipping takes 3 to 5 business days and is free on orders over $30. Orders under $30 have a flat shipping fee of $4.99. We also ship internationally to over 20 countries, with delivery times of 7 to 14 business days depending on the destination.
 
 We accept returns within 30 days of delivery, as long as the book is in its original condition. Refunds are issued to the original payment method and typically appear within 5 to 7 business days after we receive the returned item. Digital e-book purchases are non-refundable.
 
-BookNook Plus is our paid membership program, priced at \$39 per year. Members get free shipping on every order regardless of amount, early access to pre-orders, and a permanent 10% discount on all print books.
+BookNook Plus is our paid membership program, priced at $39 per year. Members get free shipping on every order regardless of amount, early access to pre-orders, and a permanent 10% discount on all print books.
 
 Our customer support team is available Monday through Saturday, 9:00 AM to 6:00 PM. You can reach us by email at support@booknook.com, through live chat on our website, or by phone at 1-800-555-0199."""
 
@@ -83,7 +83,7 @@ def ask_groq_llm(api_key, question, context):
         "You are an intelligent semantic document Q&A assistant. Understand the user's intent and meaning—even if there are spelling mistakes, typos, UK/US spelling differences, or paraphrased wording.\n"
         "Answer ONLY using the facts and code present in the provided Context.\n"
         "STRICT OUTPUT FORMAT:\n"
-        "1. If the Context contains code for the asked concept: give 1 short sentence + ONLY the exact code block in ```python ``` fences. Do NOT add extra examples.\n"
+        "1. If the Context contains code for the asked concept: give 1 short sentence + ONLY the exact code block in python fences. Do NOT add extra examples.\n"
         "2. If the Context has NO code (theory/meaning question): give ONLY the exact direct answer in 1-2 short sentences. Do NOT invent code.\n"
         "3. If the Context does not contain information semantically related to the user's question, reply ONLY with: I don't know."
     )
@@ -210,3 +210,4 @@ if all_chunks:
 
         st.subheader(f"🔍 Top-{k_val} Retrieved Source Chunks")
         for rank, idx in enumerate(top_indices, 1):
+            st.markdown(f"**Rank {rank}** — {all_chunks[idx]['source']} (Score: {scores[idx]:.2f})")

@@ -9,7 +9,7 @@ from groq import Groq
 
 st.set_page_config(page_title="Semantic Document Q&A (RAG)", page_icon="🧠", layout="centered")
 st.title("🧠 Semantic Document Q&A Assistant (RAG)")
-st.write("First learns your entire document, then answers any related question—by voice or text.")
+st.write("Upload any PDF/TXT or use the built-in BookNook document—speak or type your question.")
 
 if "reset_id" not in st.session_state:
     st.session_state.reset_id = 0
@@ -47,30 +47,26 @@ def chunk_text(text, src="BookNook_Policy.txt", size=900, overlap=150):
 def load_embedder():
     return SentenceTransformer("all-MiniLM-L6-v2")
 
-@st.cache_resource(show_spinner="🧠 Reading & learning your entire document...")
+@st.cache_resource(show_spinner=False)
 def learn_document(file_blobs):
     chunks = []
-    total_pages = 0
     for name, data in file_blobs:
         if name == "__DEFAULT__":
             txt = data.decode("utf-8")
             src = "BookNook_Policy.txt"
-            total_pages += 1
         elif name.lower().endswith(".pdf"):
             reader = PdfReader(io.BytesIO(data))
-            total_pages += len(reader.pages)
             txt = "\n\n".join(p.extract_text() or "" for p in reader.pages)
             src = name
         else:
             txt = data.decode("utf-8", errors="ignore")
             src = name
-            total_pages += 1
         chunks.extend(chunk_text(txt, src))
     if not chunks:
         return None
     model = load_embedder()
     embeddings = model.encode([c["text"] for c in chunks], normalize_embeddings=True)
-    return chunks, embeddings, total_pages
+    return chunks, embeddings
 
 @st.cache_resource(show_spinner=False)
 def get_client(api_key):
@@ -79,12 +75,12 @@ def get_client(api_key):
 def ask_llm(api_key, question, context):
     client = get_client(api_key)
     sys_msg = (
-        "You are a strict, accurate document Q&A assistant. Answer ONLY the specific question asked using ONLY the facts and code explicitly stated in the Context.\n"
-        "STRICT RULES:\n"
-        "1. Do NOT substitute a different topic (for example, if the user asks 'What is LLM?' and the Context only defines 'LangChain' or 'lost-in-the-middle', do NOT give the LangChain definition).\n"
-        "2. If Context directly answers the asked question and has code: give 1 short sentence + ONLY the exact ```python ``` code block.\n"
-        "3. If Context directly answers the asked question and has NO code: give ONLY the exact direct answer in 1-2 short sentences.\n"
-        "4. If the Context does NOT directly define or answer the specific question asked, reply ONLY with exact text: I don't know, this isn't in the document."
+        "Output ONLY the bare, direct answer from the Context with ZERO extra or introductory words.\n"
+        "RULES:\n"
+        "1. NEVER write filler phrases like 'Based on the context', 'According to the document', 'Here is', or 'The answer is'.\n"
+        "2. If Context has code for the asked question: output ONLY the exact ```python ``` code block (no extra text).\n"
+        "3. If Context has NO code: output ONLY ONE crisp, direct sentence.\n"
+        "4. If the Context does NOT directly answer the specific question asked, output ONLY: I don't know, this isn't in the document."
     )
     avail = [
         m.id for m in client.models.list().data
@@ -95,7 +91,7 @@ def ask_llm(api_key, question, context):
             res = client.chat.completions.create(
                 model=m,
                 temperature=0.0,
-                max_tokens=320,
+                max_tokens=200,
                 messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
             )
             txt = (res.choices[0].message.content or "").strip()
@@ -120,13 +116,12 @@ if mode == "Upload PDF / TXT":
 learned = learn_document(blobs) if blobs else None
 
 if learned:
-    chunks, doc_embs, total_pages = learned
+    chunks, doc_embs = learned
     embedder = load_embedder()
-    st.info(f"✅ **Document Learned & Ready!** ({total_pages} page(s), {len(chunks)} knowledge sections indexed)")
 
     c1, c2, c3 = st.columns([5, 1.3, 1.2])
     with c1:
-        user_q = st.text_input("Ask anything from the learned document:", key=f"q_input_{st.session_state.reset_id}")
+        user_q = st.text_input("Ask a question:", key=f"q_input_{st.session_state.reset_id}")
     with c2:
         st.write("")
         st.write("")
@@ -150,7 +145,7 @@ if learned:
           if (!SR) { alert('Use Chrome or Edge'); return; }
           const rec = new SR();
           activeRec = rec;
-          rec.lang = 'en-US';
+          rec.lang = 'en-IN';
           rec.interimResults = false;
           btn.style.background = '#059669';
           btn.innerText = '🟢 Listening';
@@ -203,7 +198,7 @@ if learned:
             else:
                 st.success(f"**Answer:**\n\n{ans}")
 
-        st.subheader("🔍 Top Matched Sections from Learned Document")
+        st.subheader("🔍 Top Matched Sections")
         for r, i in enumerate(top_idx[:4], 1):
             st.markdown(f"**Rank {r}** — {chunks[i]['source']} (Match Score: `{scores[i]:.2f}`)")
             st.caption(chunks[i]["text"])

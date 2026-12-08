@@ -81,9 +81,11 @@ def get_models(client):
 def fix_voice_query(api_key, raw_q):
     client = get_client(api_key)
     prompt = (
-        "Fix any speech-to-text misheard AI/Python technical terms in this query "
-        "(e.g., 'rock'/'rack'/'rag' -> 'RAG', 'yellamma'/'elm'/'llm' -> 'LLM', 'num pie' -> 'NumPy', 'pandas' -> 'Pandas'). "
-        "Return ONLY the corrected clean question, nothing else."
+        "Clean up this spoken query:\n"
+        "1. If the speaker corrected themselves mid-sentence (e.g. 'what is rock no what is RAG'), keep ONLY their final corrected question.\n"
+        "2. Fix speech-to-text misheard AI/Python technical terms ('rock'/'rack'/'rag' -> 'RAG', 'yellamma'/'elm'/'llm' -> 'LLM', 'num pie' -> 'NumPy', 'pandas' -> 'Pandas', 'merge' -> 'merge').\n"
+        "3. Remove duplicate repeated phrases.\n"
+        "Return ONLY the clean final question, nothing else."
     )
     for m in get_models(client):
         try:
@@ -175,13 +177,14 @@ if learned:
           rec.interimResults = true;
           btn.style.background = '#059669';
           btn.innerText = '🟢 Listening';
-          let fullText = '';
+          let finalParts = [];
+          let lastInterim = '';
           rec.onresult = (e) => {
-            let temp = '';
-            for (let i = 0; i < e.results.length; i++) {
-              temp += e.results[i][0].transcript + ' ';
+            lastInterim = '';
+            for (let i = e.resultIndex; i < e.results.length; i++) {
+              if (e.results[i].isFinal) finalParts.push(e.results[i][0].transcript.trim());
+              else lastInterim += e.results[i][0].transcript;
             }
-            fullText = temp.trim();
             clearTimeout(stopTimer);
             stopTimer = setTimeout(() => { try { rec.stop(); } catch(err) {} }, 1500);
           };
@@ -190,10 +193,11 @@ if learned:
             btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
             btn.innerText = '🎙️ Speak';
             activeRec = null;
-            if (fullText.trim()) {
+            const spoken = (finalParts.join(' ') + ' ' + lastInterim).trim();
+            if (spoken) {
               const inputs = window.parent.document.querySelectorAll('input[type="text"]');
               const qBox = inputs[inputs.length - 1];
-              if (qBox) { qBox.focus(); setVal(qBox, fullText.trim()); }
+              if (qBox) { qBox.focus(); setVal(qBox, spoken); }
             }
           };
           rec.onerror = () => {
@@ -226,13 +230,3 @@ if learned:
         if scores[top_idx[0]] < 0.15:
             st.warning("**Answer:** I don't know, this isn't in the document.")
         elif not groq_key.strip():
-            st.error("Enter Groq API Key in sidebar!")
-        else:
-            ctx = "\n\n".join(chunks[i]["text"] for i in top_idx)
-            ans = ask_llm(groq_key, clean_q, ctx)
-            if "i don't know" in ans.lower():
-                st.warning(f"**Answer:** {ans}")
-            else:
-                st.success(f"**Answer:**\n\n{ans}")
-
-        st.subheader("🔍 Top Matched Sections")

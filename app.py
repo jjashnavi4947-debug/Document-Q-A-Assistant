@@ -50,14 +50,16 @@ def learn_doc(blobs):
         chunks.extend(chunk_text(txt, "BookNook_Policy.txt" if name == "__DEF__" else name))
     return (chunks, load_embedder().encode([c["text"] for c in chunks], normalize_embeddings=True)) if chunks else None
 
-def get_models(client):
+@st.cache_resource(show_spinner=False)
+def get_fast_models(key):
+    client = Groq(api_key=key.strip())
     ids = [m.id for m in client.models.list().data if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen", "deepseek", "r1"])]
-    big = [m for m in ids if "70b" in m.lower() or "versatile" in m.lower()]
-    return big + [m for m in ids if m not in big]
+    fast = [m for m in ids if "8b" in m.lower() or "instant" in m.lower()]
+    return client, fast + [m for m in ids if m not in fast]
 
 @st.cache_data(show_spinner=False)
 def whisper_transcribe(key, audio_bytes, fname):
-    client = Groq(api_key=key.strip())
+    client, _ = get_fast_models(key)
     res = client.audio.transcriptions.create(
         file=(fname, audio_bytes),
         model="whisper-large-v3-turbo",
@@ -65,11 +67,11 @@ def whisper_transcribe(key, audio_bytes, fname):
         prompt="Why use NumPy instead of Python lists? What is LLM? What is Groq? What is RAG? Retrieval-Augmented Generation, Large Language Model, LangChain, Python, NumPy, Pandas, SQL, FAISS, Embeddings, LoRA, Transformers.",
         temperature=0.0
     )
-    txt = res.text.strip()
-    return re.sub(r'\bnumbay\b', 'NumPy', txt, flags=re.IGNORECASE)
+    return re.sub(r'\bnumbay\b', 'NumPy', res.text.strip(), flags=re.IGNORECASE)
 
+@st.cache_data(show_spinner=False)
 def ask_groq(key, q, ctx):
-    client = Groq(api_key=key.strip())
+    client, models = get_fast_models(key)
     sys = (
         "You are a precise Document Q&A assistant. Answer ONLY using facts explicitly present in Context.\n"
         "1. NEVER repeat the question or question number (like Q1, Q2) and NEVER use outside general knowledge.\n"
@@ -77,9 +79,9 @@ def ask_groq(key, q, ctx):
         "3. If Context explains the concept or comparison (even if phrased differently, e.g. 'NumPy array vs Python list' answers 'why use numpy instead of python lists'): output 1-2 COMPLETE, crisp sentences from Context without cutting off.\n"
         "4. Only if Context has NO mention or explanation of the asked topic at all, output ONLY: I don't know, this isn't in the document."
     )
-    for m in get_models(client):
+    for m in models:
         try:
-            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=800, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
+            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=500, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
             if r.choices[0].message.content.strip():
                 return r.choices[0].message.content.strip()
         except Exception:
@@ -89,7 +91,7 @@ def ask_groq(key, q, ctx):
 with st.sidebar:
     st.header("🔑 Groq API Key")
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", type="password")
-    top_k = st.slider("Top-K Chunks", 15, 40, 30)
+    top_k = st.slider("Top-K Chunks", 5, 25, 12)
 
 mode = st.radio("Document Source:", ["Built-in BookNook Doc", "Upload PDF / TXT"], horizontal=True)
 blobs = (("__DEF__", DEFAULT_DOC.encode()),) if mode == "Built-in BookNook Doc" else tuple((f.name, f.getvalue()) for f in (st.file_uploader("Upload PDF or TXT", type=["pdf", "txt"], accept_multiple_files=True) or []))

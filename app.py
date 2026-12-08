@@ -16,6 +16,8 @@ if "reset_id" not in st.session_state:
 def do_reset():
     st.session_state.reset_id += 1
 
+STOP = {"what", "does", "the", "do", "is", "are", "how", "why", "when", "where", "which", "who", "a", "an", "in", "on", "of", "to", "for", "with", "and", "or", "can", "you", "explain", "tell", "me", "about", "define", "meaning"}
+
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. International shipping takes 7 to 14 business days.
 We accept returns within 30 days of delivery in original condition. Refunds appear within 5 to 7 business days. Digital e-book purchases are non-refundable.
@@ -54,7 +56,7 @@ def get_models(client):
 
 def clean_query(key, q):
     client = Groq(api_key=key.strip())
-    sys = "Fix misheard words in this voice query (rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag). Return ONLY the corrected question."
+    sys = "Fix misheard words in this voice query (rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag, re shape -> reshape). Return ONLY the corrected question."
     for m in get_models(client):
         try:
             r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=40, messages=[{"role": "system", "content": sys}, {"role": "user", "content": q}])
@@ -66,7 +68,7 @@ def clean_query(key, q):
 
 def ask_groq(key, q, ctx):
     client = Groq(api_key=key.strip())
-    sys = "Output ONLY the bare direct answer from Context with ZERO filler words. If Context has code: output ONLY the ```python ``` block. If no code: output ONLY ONE crisp sentence. If Context does not directly answer the specific question, output ONLY: I don't know, this isn't in the document."
+    sys = "Output ONLY the bare direct answer from Context with ZERO filler words. If Context mentions or uses the asked function/concept (like reshape, merge, RAG, etc.), explain what it does based ONLY on Context. If Context has code for the question: output ONLY the ```python ``` block. If no code: output ONLY ONE crisp sentence. Only if the Context has NO mention or explanation of the topic at all, output ONLY: I don't know, this isn't in the document."
     for m in get_models(client):
         try:
             r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=200, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
@@ -79,7 +81,7 @@ def ask_groq(key, q, ctx):
 with st.sidebar:
     st.header("🔑 Groq API Key")
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", type="password")
-    top_k = st.slider("Top-K Chunks", 3, 10, 6)
+    top_k = st.slider("Top-K Chunks", 3, 10, 7)
 
 mode = st.radio("Document Source:", ["Built-in BookNook Doc", "Upload PDF / TXT"], horizontal=True)
 blobs = (("__DEF__", DEFAULT_DOC.encode()),) if mode == "Built-in BookNook Doc" else tuple((f.name, f.getvalue()) for f in (st.file_uploader("Upload PDF or TXT", type=["pdf", "txt"], accept_multiple_files=True) or []))
@@ -152,11 +154,13 @@ if learned:
 
     if (search_btn or user_q.strip()) and user_q.strip():
         final_q = clean_query(groq_key, user_q) if (groq_key.strip() and q_mode == "🎙️ Voice-to-Text") else user_q
-        qw = [w for w in re.findall(r'\w+', final_q.lower()) if len(w) > 1]
+        qw = [w for w in re.findall(r'\w+', final_q.lower()) if len(w) > 1 and w not in STOP]
+        if not qw:
+            qw = [w for w in re.findall(r'\w+', final_q.lower()) if len(w) > 1]
         kw = np.array([sum(1 for w in qw if w in c["text"].lower()) / max(1, len(qw)) for c in chunks])
-        scores = 0.5 * (embs @ load_embedder().encode([final_q], normalize_embeddings=True)[0]) + 0.5 * kw
+        scores = 0.45 * (embs @ load_embedder().encode([final_q], normalize_embeddings=True)[0]) + 0.55 * kw
         top = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
-        if scores[top[0]] < 0.15:
+        if scores[top[0]] < 0.12:
             st.warning("**Answer:** I don't know, this isn't in the document.")
         elif not groq_key.strip():
             st.error("Enter Groq API Key in sidebar!")

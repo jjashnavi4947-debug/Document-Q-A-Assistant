@@ -16,7 +16,7 @@ if "reset_id" not in st.session_state:
 def do_reset():
     st.session_state.reset_id += 1
 
-STOP = {"what", "does", "the", "do", "is", "are", "how", "why", "wild", "while", "by", "lose", "use", "used", "using", "instead", "when", "where", "which", "who", "a", "an", "in", "on", "of", "to", "for", "with", "and", "or", "can", "you", "explain", "tell", "me", "about", "define", "meaning", "only", "difference", "between", "whoa"}
+STOP = {"what", "does", "the", "do", "is", "are", "how", "why", "use", "used", "using", "instead", "when", "where", "which", "who", "a", "an", "in", "on", "of", "to", "for", "with", "and", "or", "can", "you", "explain", "tell", "me", "about", "define", "meaning", "only", "difference", "between"}
 
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. International shipping takes 7 to 14 business days.
@@ -52,14 +52,16 @@ def learn_doc(blobs):
     return (chunks, load_embedder().encode([c["text"] for c in chunks], normalize_embeddings=True)) if chunks else None
 
 def get_models(client):
-    return [m.id for m in client.models.list().data if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen"])]
+    ids = [m.id for m in client.models.list().data if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen"])]
+    big = [m for m in ids if "70b" in m.lower() or "versatile" in m.lower()]
+    return big + [m for m in ids if m not in big]
 
 def clean_query(key, q):
     client = Groq(api_key=key.strip())
-    sys = "Fix misheard words in this voice query (wild lose/by using -> why use, rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag) and remove trailing noise words. Return ONLY the clean question."
+    sys = "Fix speech-to-text phonetic errors for Python/AI terms (wild lose/by using -> why use, rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag, num pie -> NumPy). Return ONLY the corrected question."
     for m in get_models(client):
         try:
-            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=45, messages=[{"role": "system", "content": sys}, {"role": "user", "content": q}])
+            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=50, messages=[{"role": "system", "content": sys}, {"role": "user", "content": q}])
             if r.choices[0].message.content.strip():
                 return r.choices[0].message.content.strip()
         except Exception:
@@ -69,14 +71,14 @@ def clean_query(key, q):
 def ask_groq(key, q, ctx):
     client = Groq(api_key=key.strip())
     sys = (
-        "Answer ONLY using facts from Context. NEVER repeat the question or question number (like Q2), NEVER use outside general knowledge, and NEVER write 'However, I can provide...'.\n"
+        "You are a precise Document Q&A assistant. Answer ONLY using facts from Context. NEVER repeat the question or question number (like Q2), and NEVER use outside general knowledge.\n"
         "1. If Context has code for the question: output ONLY the exact ```python ``` block.\n"
-        "2. If Context explains the concept (even with different phrasing, like 'NumPy array vs Python list' for 'why use numpy instead of python lists'): output ONLY 1-2 crisp sentences from Context.\n"
-        "3. If Context has NO relevant answer at all, output ONLY: I don't know, this isn't in the document."
+        "2. If Context explains the concept (even with different phrasing, e.g. 'NumPy array vs Python list' answers 'why use numpy instead of python lists'): output ONLY 1-2 crisp sentences from Context.\n"
+        "3. Only if Context has NO information related to the question at all, output ONLY: I don't know, this isn't in the document."
     )
     for m in get_models(client):
         try:
-            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=200, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
+            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=220, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
             if r.choices[0].message.content.strip():
                 return r.choices[0].message.content.strip()
         except Exception:
@@ -86,7 +88,7 @@ def ask_groq(key, q, ctx):
 with st.sidebar:
     st.header("🔑 Groq API Key")
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", type="password")
-    top_k = st.slider("Top-K Chunks", 5, 12, 10)
+    top_k = st.slider("Top-K Chunks", 5, 15, 12)
 
 mode = st.radio("Document Source:", ["Built-in BookNook Doc", "Upload PDF / TXT"], horizontal=True)
 blobs = (("__DEF__", DEFAULT_DOC.encode()),) if mode == "Built-in BookNook Doc" else tuple((f.name, f.getvalue()) for f in (st.file_uploader("Upload PDF or TXT", type=["pdf", "txt"], accept_multiple_files=True) or []))
@@ -110,10 +112,10 @@ if learned:
         components.html("""
         <div style="font-family:sans-serif;">
           <button id="b" onclick="go()" style="background:linear-gradient(135deg,#4F46E5,#2563EB);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-weight:600;cursor:pointer;font-size:13px;">🎙️ Speak Now</button>
-          <div id="s" style="margin-top:8px;font-size:14px;color:#1E293B;font-weight:500;">Click Speak Now and speak clearly...</div>
+          <div id="s" style="margin-top:8px;font-size:14px;color:#1E293B;font-weight:500;">Click Speak Now → speak full question → click Stop & Search</div>
         </div>
         <script>
-        let rec=null, tmr=null;
+        let rec=null, finalized='', inter='';
         function fillReact(box, val){
           const lastVal = box.value;
           box.value = val;
@@ -124,12 +126,12 @@ if learned:
         }
         function go(){
           const b=document.getElementById('b'), s=document.getElementById('s');
-          if(rec){try{rec.stop();}catch(e){}return;}
+          if(rec){ try{rec.stop();}catch(e){} return; }
           const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
           if(!SR){s.innerText='Use Chrome/Edge';return;}
+          finalized=''; inter='';
           rec=new SR(); rec.lang='en-US'; rec.continuous=true; rec.interimResults=true;
-          b.style.background='#059669'; b.innerText='🟢 Listening...'; s.innerText='🎙️ Listening...';
-          let finalized='', inter='';
+          b.style.background='#DC2626'; b.innerText='⏹️ Stop & Search'; s.innerText='🎙️ Listening... (Speak full question, then click Stop & Search)';
           rec.onresult=(e)=>{
             inter='';
             for(let i=e.resultIndex;i<e.results.length;i++){
@@ -138,10 +140,9 @@ if learned:
               else inter += t;
             }
             s.innerText='🗣️ '+(finalized+' '+inter).trim();
-            clearTimeout(tmr); tmr=setTimeout(()=>{try{rec.stop();}catch(err){}},2500);
           };
           rec.onend=()=>{
-            clearTimeout(tmr); b.style.background='linear-gradient(135deg,#4F46E5,#2563EB)'; b.innerText='🎙️ Speak Now'; rec=null;
+            b.style.background='linear-gradient(135deg,#4F46E5,#2563EB)'; b.innerText='🎙️ Speak Now'; rec=null;
             const txt=(finalized+' '+inter).trim();
             if(txt){
               s.innerText='✅ '+txt;
@@ -164,11 +165,9 @@ if learned:
         if not qw:
             qw = [w for w in re.findall(r'\w+', final_q.lower()) if len(w) > 1]
         kw = np.array([sum(1 for w in qw if re.search(rf'\b{re.escape(w)}s?\b', c["text"].lower())) / max(1, len(qw)) for c in chunks])
-        scores = 0.45 * (embs @ load_embedder().encode([final_q], normalize_embeddings=True)[0]) + 0.55 * kw
+        scores = 0.5 * (embs @ load_embedder().encode([final_q], normalize_embeddings=True)[0]) + 0.5 * kw
         top = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
-        if scores[top[0]] < 0.12:
-            st.warning("**Answer:** I don't know, this isn't in the document.")
-        elif not groq_key.strip():
+        if not groq_key.strip():
             st.error("Enter Groq API Key in sidebar!")
         else:
             ans = ask_groq(groq_key, final_q, "\n\n".join(chunks[i]["text"] for i in top))

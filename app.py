@@ -143,13 +143,18 @@ if learned:
 
     input_method = st.radio("Choose Question Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], horizontal=True)
 
-    c1, c2 = st.columns([5, 1.2])
-    with c1:
-        user_q = st.text_input("Your Question:", key=f"q_input_{st.session_state.reset_id}")
-    with c2:
-        st.write("")
-        st.write("")
-        st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
+    with st.form(key=f"q_form_{st.session_state.reset_id}", clear_on_submit=False):
+        c1, c2, c3 = st.columns([5, 1.1, 1.1])
+        with c1:
+            user_q = st.text_input("Your Question:")
+        with c2:
+            st.write("")
+            st.write("")
+            submitted = st.form_submit_button("Ask", use_container_width=True)
+        with c3:
+            st.write("")
+            st.write("")
+            st.form_submit_button("🔄 Reset", on_click=do_reset, use_container_width=True)
 
     if input_method == "🎙️ Voice-to-Text":
         components.html("""
@@ -202,8 +207,8 @@ if learned:
                 const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
                 setter.call(qBox, spoken);
                 qBox.dispatchEvent(new Event('input', { bubbles: true }));
-                qBox.dispatchEvent(new Event('change', { bubbles: true }));
-                qBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+                const askBtn = Array.from(window.parent.document.querySelectorAll('button')).find(b => b.innerText.trim() === 'Ask');
+                setTimeout(() => { if (askBtn) askBtn.click(); }, 150);
               }
             }
           };
@@ -218,13 +223,8 @@ if learned:
         </script>
         """, height=46)
 
-    if user_q.strip():
+    if submitted and user_q.strip():
         clean_q = fix_voice_query(groq_key, user_q) if (groq_key.strip() and input_method == "🎙️ Voice-to-Text") else user_q
         q_emb = embedder.encode([clean_q], normalize_embeddings=True)[0]
         sem_scores = doc_embs @ q_emb
         q_words = [w for w in re.findall(r'\w+', clean_q.lower()) if len(w) > 1]
-        kw_scores = np.array([sum(1 for w in q_words if w in c["text"].lower()) / max(1, len(q_words)) for c in chunks])
-        scores = 0.5 * sem_scores + 0.5 * kw_scores
-        top_idx = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
-
-        if scores[top_idx[0]] < 0.15:

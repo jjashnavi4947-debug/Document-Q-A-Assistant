@@ -16,7 +16,7 @@ if "reset_id" not in st.session_state:
 def do_reset():
     st.session_state.reset_id += 1
 
-STOP = {"what", "does", "the", "do", "is", "are", "how", "why", "when", "where", "which", "who", "a", "an", "in", "on", "of", "to", "for", "with", "and", "or", "can", "you", "explain", "tell", "me", "about", "define", "meaning", "only"}
+STOP = {"what", "does", "the", "do", "is", "are", "how", "why", "use", "used", "using", "instead", "when", "where", "which", "who", "a", "an", "in", "on", "of", "to", "for", "with", "and", "or", "can", "you", "explain", "tell", "me", "about", "define", "meaning", "only", "difference", "between"}
 
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. International shipping takes 7 to 14 business days.
@@ -56,7 +56,7 @@ def get_models(client):
 
 def clean_query(key, q):
     client = Groq(api_key=key.strip())
-    sys = "Remove filler words like 'only' at the start and fix misheard words (rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag). Return ONLY the corrected question."
+    sys = "Fix misheard words and remove duplicate words (e.g. 'python's python lists' -> 'Python lists', rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag). Return ONLY the corrected question."
     for m in get_models(client):
         try:
             r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=40, messages=[{"role": "system", "content": sys}, {"role": "user", "content": q}])
@@ -68,7 +68,12 @@ def clean_query(key, q):
 
 def ask_groq(key, q, ctx):
     client = Groq(api_key=key.strip())
-    sys = "Output ONLY the bare direct answer from Context with ZERO filler words. Distinguish exact terms (e.g. 'shape' is dimensions/size, NOT 'reshape'). If Context has code for the question: output ONLY the ```python ``` block. If no code: output ONLY ONE crisp sentence. Only if the Context has NO mention or explanation of the asked term at all, output ONLY: I don't know, this isn't in the document."
+    sys = (
+        "Output ONLY the exact direct answer from Context—NEVER repeat the question or question number (like Q1, Q185) and NEVER write filler words.\n"
+        "1. If Context has code for the asked question: output ONLY the exact ```python ``` block.\n"
+        "2. If Context has NO code: output ONLY ONE crisp sentence answering the question directly.\n"
+        "3. Only if Context does NOT answer the specific question asked, output ONLY: I don't know, this isn't in the document."
+    )
     for m in get_models(client):
         try:
             r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=200, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])

@@ -79,13 +79,12 @@ def get_client(api_key):
 def ask_llm(api_key, question, context):
     client = get_client(api_key)
     sys_msg = (
-        "You have learned the user's document provided in the Context below. "
-        "Even if the user asks a very short question, a single keyword (like 'LLM', 'merge', 'RAG', 'shape'), or uses different words, "
-        "find the most relevant concept in the Context and answer clearly.\n"
-        "RULES:\n"
-        "1. If Context has code for the asked concept: give 1 short sentence + ONLY the exact ```python ``` code block.\n"
-        "2. If Context has NO code: give ONLY the exact direct answer in 1-2 short sentences.\n"
-        "3. Only if the Context has completely unrelated topics and nothing relevant to the question, reply: I don't know."
+        "You are a strict, accurate document Q&A assistant. Answer ONLY the specific question asked using ONLY the facts and code explicitly stated in the Context.\n"
+        "STRICT RULES:\n"
+        "1. Do NOT substitute a different topic (for example, if the user asks 'What is LLM?' and the Context only defines 'LangChain' or 'lost-in-the-middle', do NOT give the LangChain definition).\n"
+        "2. If Context directly answers the asked question and has code: give 1 short sentence + ONLY the exact ```python ``` code block.\n"
+        "3. If Context directly answers the asked question and has NO code: give ONLY the exact direct answer in 1-2 short sentences.\n"
+        "4. If the Context does NOT directly define or answer the specific question asked, reply ONLY with exact text: I don't know, this isn't in the document."
     )
     avail = [
         m.id for m in client.models.list().data
@@ -97,19 +96,19 @@ def ask_llm(api_key, question, context):
                 model=m,
                 temperature=0.0,
                 max_tokens=320,
-                messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Learned Document Context:\n{context}\n\nUser Question: {question}"}]
+                messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
             )
             txt = (res.choices[0].message.content or "").strip()
             if txt:
                 return txt
         except Exception:
             continue
-    return "I don't know."
+    return "I don't know, this isn't in the document."
 
 with st.sidebar:
     st.header("🔑 Groq API Key")
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", type="password")
-    top_k = st.slider("Context Depth (Top-K Chunks)", 5, 12, 10)
+    top_k = st.slider("Context Depth (Top-K Chunks)", 3, 10, 6)
 
 mode = st.radio("Document Source:", ["Built-in BookNook Doc", "Upload PDF / TXT"], horizontal=True)
 blobs = (("__DEFAULT__", DEFAULT_DOC.encode("utf-8")),) if mode == "Built-in BookNook Doc" else ()
@@ -192,8 +191,8 @@ if learned:
         scores = 0.5 * sem_scores + 0.5 * kw_scores
         top_idx = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
 
-        if scores[top_idx[0]] < 0.08:
-            st.warning("**Answer:** I don't know.")
+        if scores[top_idx[0]] < 0.15:
+            st.warning("**Answer:** I don't know, this isn't in the document.")
         elif not groq_key.strip():
             st.error("Enter Groq API Key in sidebar!")
         else:

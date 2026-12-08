@@ -72,6 +72,8 @@ def transcribe_voice(api_key, audio_file):
     transcription = client.audio.transcriptions.create(
         file=(audio_file.name, audio_file.getvalue()),
         model="whisper-large-v3-turbo",
+        language="en",
+        prompt="AI Engineering, RAG, Retrieval-Augmented Generation, LLM, Python, NumPy, Pandas, SQL, FAISS, Embeddings, Vectorization, LoRA, Transformers, MobileNetV2, BookNook.",
         temperature=0.0
     )
     return transcription.text.strip()
@@ -173,8 +175,8 @@ if all_chunks:
             else:
                 try:
                     with st.spinner("Transcribing your voice with Whisper..."):
-                        user_q = transcribe_voice(groq_key, audio_val)
-                    st.info(f"🗣️ **You asked:** {user_q}")
+                        spoken_text = transcribe_voice(groq_key, audio_val)
+                    user_q = st.text_input("🗣️ Transcribed Question (edit if needed):", value=spoken_text)
                 except Exception as e:
                     st.error(f"Voice Transcription Error: {e}")
 
@@ -206,8 +208,3 @@ if all_chunks:
                 else:
                     st.success(f"**Answer:**\n\n{ans}")
             except Exception as e:
-                st.error(f"Groq API Error: {e}")
-
-        st.subheader(f"🔍 Top-{k_val} Retrieved Source Chunks")
-        for rank, idx in enumerate(top_indices, 1):
-            st.markdown(f"**Rank {rank}** — {all_chunks[idx]['source']} (Score: {scores[idx]:.2f})")

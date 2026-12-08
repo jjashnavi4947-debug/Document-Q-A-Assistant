@@ -1,4 +1,5 @@
 import streamlit as st
+import streamlit.components.v1 as components
 from pypdf import PdfReader
 from sentence_transformers import SentenceTransformer
 import numpy as np
@@ -8,7 +9,7 @@ from groq import Groq
 
 st.set_page_config(page_title="Semantic Document Q&A (RAG)", page_icon="🧠", layout="centered")
 st.title("🧠 Semantic Document Q&A Assistant (RAG)")
-st.write("Understands the real meaning of your question—even with different words or typos.")
+st.write("Understands the real meaning of your question—click Speak or type for instant grounded answers.")
 
 if "reset_id" not in st.session_state:
     st.session_state.reset_id = 0
@@ -115,10 +116,58 @@ if index_data:
     chunks, doc_embs = index_data
     embedder = load_embedder()
 
-    c1, c2 = st.columns([5, 1])
+    c1, c2, c3 = st.columns([5, 1.3, 1.2])
     with c1:
-        user_q = st.text_input("Enter your question (or press Win + H on Windows to dictate):", key=f"q_input_{st.session_state.reset_id}")
+        user_q = st.text_input("Enter or speak your question:", key=f"q_input_{st.session_state.reset_id}")
     with c2:
+        st.write("")
+        st.write("")
+        components.html("""
+        <button id="sBtn" onclick="oneClickSpeak()" style="width:100%; background:linear-gradient(135deg,#4F46E5,#2563EB); color:white; border:none; padding:9px 8px; border-radius:8px; font-weight:600; cursor:pointer; font-size:13px;">
+          🎙️ Speak
+        </button>
+        <script>
+        let activeRec = null;
+        function setVal(el, val) {
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+          setter.call(el, val);
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        }
+        function oneClickSpeak() {
+          const btn = document.getElementById('sBtn');
+          if (activeRec) { try { activeRec.abort(); } catch(e) {} activeRec = null; }
+          const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+          if (!SR) { alert('Use Chrome or Edge'); return; }
+          const rec = new SR();
+          activeRec = rec;
+          rec.lang = 'en-US';
+          rec.interimResults = false;
+          btn.style.background = '#059669';
+          btn.innerText = '🟢 Listening';
+          let heard = '';
+          rec.onresult = (e) => { heard = e.results[0][0].transcript; };
+          rec.onend = () => {
+            btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
+            btn.innerText = '🎙️ Speak';
+            activeRec = null;
+            if (heard.trim()) {
+              const inputs = window.parent.document.querySelectorAll('input[type="text"]');
+              const qBox = inputs[inputs.length - 1];
+              if (qBox) { qBox.focus(); setVal(qBox, heard.trim()); }
+            }
+          };
+          rec.onerror = () => {
+            btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
+            btn.innerText = '🎙️ Speak';
+            activeRec = null;
+          };
+          rec.start();
+        }
+        </script>
+        """, height=42)
+    with c3:
         st.write("")
         st.write("")
         st.button("🔄 Reset", on_click=do_reset, use_container_width=True)

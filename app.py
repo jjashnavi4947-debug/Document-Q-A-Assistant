@@ -16,7 +16,7 @@ if "reset_id" not in st.session_state:
 def do_reset():
     st.session_state.reset_id += 1
 
-STOP = {"what", "does", "the", "do", "is", "are", "how", "why", "use", "used", "using", "instead", "when", "where", "which", "who", "a", "an", "in", "on", "of", "to", "for", "with", "and", "or", "can", "you", "explain", "tell", "me", "about", "define", "meaning", "only", "difference", "between"}
+STOP = {"what", "does", "the", "do", "is", "are", "how", "why", "wild", "while", "lose", "use", "used", "using", "instead", "when", "where", "which", "who", "a", "an", "in", "on", "of", "to", "for", "with", "and", "or", "can", "you", "explain", "tell", "me", "about", "define", "meaning", "only", "difference", "between"}
 
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. International shipping takes 7 to 14 business days.
@@ -56,10 +56,14 @@ def get_models(client):
 
 def clean_query(key, q):
     client = Groq(api_key=key.strip())
-    sys = "Fix misheard words and remove duplicate words (rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag). Return ONLY the corrected question."
+    sys = (
+        "You are a speech-to-text autocorrector for Python, NumPy, Pandas, SQL, Machine Learning, and AI Engineering questions. "
+        "Fix phonetic mishearings based on context (e.g., 'wild lose numpy' -> 'why use numpy', 'rock/rack/rag' -> 'RAG', 'elm/allen/yellamma' -> 'LLM', 'grok/grog' -> 'Groq', 'vizag/vijyak' -> 'Vizag', 'num pie' -> 'NumPy'). "
+        "Return ONLY the corrected clean question, nothing else."
+    )
     for m in get_models(client):
         try:
-            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=40, messages=[{"role": "system", "content": sys}, {"role": "user", "content": q}])
+            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=45, messages=[{"role": "system", "content": sys}, {"role": "user", "content": q}])
             if r.choices[0].message.content.strip():
                 return r.choices[0].message.content.strip()
         except Exception:
@@ -177,5 +181,3 @@ if learned:
                 st.success(f"**Answer:**\n\n{ans}")
         st.subheader("🔍 Top Matched Sections")
         for r, i in enumerate(top[:4], 1):
-            st.markdown(f"**Rank {r}** — {chunks[i]['source']} (`{scores[i]:.2f}`)")
-            st.caption(chunks[i]["text"])

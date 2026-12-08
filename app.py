@@ -10,201 +10,128 @@ import re
 from groq import Groq
 
 st.set_page_config(page_title="Voice & Text Document Q&A (RAG)", page_icon="🎙️", layout="centered")
-
 st.title("🎙️ Voice & Text Document Q&A Assistant (RAG)")
-st.write("Upload any PDF/TXT or use the built-in BookNook document—type OR speak your question to get exact grounded answers.")
+st.write("Upload any PDF/TXT or use the built-in BookNook document—type OR speak your question.")
 
-DEFAULT_BOOKNOOK_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books, and our mission is to help readers discover books they won't find on the shelves of big chain stores.
+DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 
-Standard shipping takes 3 to 5 business days and is free on orders over $30. Orders under $30 have a flat shipping fee of $4.99. We also ship internationally to over 20 countries, with delivery times of 7 to 14 business days depending on the destination.
+Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. International shipping takes 7 to 14 business days.
 
-We accept returns within 30 days of delivery, as long as the book is in its original condition. Refunds are issued to the original payment method and typically appear within 5 to 7 business days after we receive the returned item. Digital e-book purchases are non-refundable.
+We accept returns within 30 days of delivery in original condition. Refunds appear within 5 to 7 business days. Digital e-book purchases are non-refundable.
 
-BookNook Plus is our paid membership program, priced at $39 per year. Members get free shipping on every order regardless of amount, early access to pre-orders, and a permanent 10% discount on all print books.
+BookNook Plus costs \$39 per year and gives free shipping on all orders, early access to pre-orders, and a 10% discount on all print books.
 
-Our customer support team is available Monday through Saturday, 9:00 AM to 6:00 PM. You can reach us by email at support@booknook.com, through live chat on our website, or by phone at 1-800-555-0199."""
+Customer support is available Monday through Saturday, 9:00 AM to 6:00 PM at support@booknook.com or 1-800-555-0199."""
 
-NOISE_WORDS = [
+NOISE = [
     "what", "are", "the", "a", "an", "of", "to", "in", "for", "on", "with",
     "how", "would", "you", "do", "does", "did", "can", "could", "should",
-    "between", "and", "or", "it", "its", "this", "that", "there", "their",
-    "from", "by", "at", "as", "be", "been", "being", "have", "has", "had",
-    "give", "explain", "tell", "me", "example", "meaning", "define"
+    "between", "and", "or", "it", "its", "this", "that", "from", "by", "at",
+    "as", "be", "been", "have", "has", "give", "explain", "tell", "me", "meaning"
 ]
 
-def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=900, overlap=150):
+def chunk_text(text, src="BookNook_Policy.txt", size=900, overlap=150):
     blocks = re.split(r'(?=\nQ\d+\.|\nTask \d+:)', text.strip())
     chunks = []
     for b in blocks:
         b = b.strip()
         if not b:
             continue
-        if len(b) <= chunk_size:
-            chunks.append({"source": source_name, "text": b})
+        if len(b) <= size:
+            chunks.append({"source": src, "text": b})
         else:
-            start = 0
-            while start < len(b):
-                piece = b[start:start + chunk_size].strip()
+            for s in range(0, len(b), size - overlap):
+                piece = b[s:s + size].strip()
                 if piece:
-                    chunks.append({"source": source_name, "text": piece})
-                start += max(1, chunk_size - overlap)
+                    chunks.append({"source": src, "text": piece})
     return chunks
 
-def get_active_text_model(client):
-    models = [m.id for m in client.models.list().data]
-    llama_models = [
-        m for m in models
-        if "llama" in m.lower()
-        and "guard" not in m.lower()
-        and "vision" not in m.lower()
-    ]
-    if llama_models:
-        return llama_models[0]
-    other_models = [
-        m for m in models
-        if any(k in m.lower() for k in ["gemma", "mixtral", "qwen", "deepseek"])
-        and "guard" not in m.lower()
-    ]
-    return other_models[0] if other_models else "llama-3.3-70b-versatile"
+def get_model(client):
+    ids = [m.id for m in client.models.list().data]
+    llamas = [m for m in ids if "llama" in m.lower() and "guard" not in m.lower() and "vision" not in m.lower()]
+    return llamas[0] if llamas else "llama-3.3-70b-versatile"
 
-def transcribe_voice(api_key, audio_file):
+def transcribe_voice(api_key, audio):
     client = Groq(api_key=api_key.strip())
-    transcription = client.audio.transcriptions.create(
-        file=(audio_file.name, audio_file.getvalue()),
+    res = client.audio.transcriptions.create(
+        file=(audio.name, audio.getvalue()),
         model="whisper-large-v3-turbo",
         language="en",
-        prompt="AI Engineering, RAG, Retrieval-Augmented Generation, LLM, Python, NumPy, Pandas, SQL, FAISS, Embeddings, Vectorization, LoRA, Transformers, MobileNetV2, BookNook.",
+        prompt="AI Engineering, RAG, Retrieval-Augmented Generation, LLM, Python, NumPy, Pandas, SQL, FAISS, Embeddings, Vectorization, LoRA, Transformers, MobileNetV2.",
         temperature=0.0
     )
-    return transcription.text.strip()
+    return res.text.strip()
 
-def ask_groq_llm(api_key, question, context):
+def ask_llm(api_key, question, context):
     client = Groq(api_key=api_key.strip())
-    active_model = get_active_text_model(client)
-    system_prompt = (
-        "You are an intelligent semantic document Q&A assistant. Understand the user's intent and meaning—even if there are spelling mistakes, typos, UK/US spelling differences, or paraphrased wording.\n"
-        "Answer ONLY using the facts and code present in the provided Context.\n"
-        "STRICT OUTPUT FORMAT:\n"
-        "1. If the Context contains code for the asked concept: give 1 short sentence + ONLY the exact code block in python fences. Do NOT add extra examples.\n"
-        "2. If the Context has NO code (theory/meaning question): give ONLY the exact direct answer in 1-2 short sentences. Do NOT invent code.\n"
-        "3. If the Context does not contain information semantically related to the user's question, reply ONLY with: I don't know."
+    sys_msg = (
+        "You are a semantic document Q&A assistant. Understand user intent even with typos or paraphrasing. "
+        "Answer ONLY from Context. If Context has code for the question, give 1 short sentence + ONLY the exact ```python ``` code block. "
+        "If Context has no code, give ONLY 1-2 short direct sentences. If unrelated, reply ONLY: I don't know."
     )
-    completion = client.chat.completions.create(
-        model=active_model,
+    res = client.chat.completions.create(
+        model=get_model(client),
         temperature=0.0,
         max_tokens=350,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}
-        ]
+        messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
     )
-    return completion.choices[0].message.content.strip()
+    return res.choices[0].message.content.strip()
 
 with st.sidebar:
     st.header("🔑 Groq API Key")
-    default_key = st.secrets.get("GROQ_API_KEY", "") if hasattr(st, "secrets") else ""
-    groq_key = st.text_input("Enter Groq API Key (gsk_...):", value=default_key, type="password")
-    top_k = st.slider("Top-K Chunks (k)", min_value=1, max_value=5, value=4)
+    groq_key = st.text_input("Enter Groq API Key (gsk_...):", type="password")
+    top_k = st.slider("Top-K Chunks", 1, 5, 4)
 
-source_mode = st.radio(
-    "Choose Document Source:",
-    ["Use Built-in BookNook Knowledge Base", "Upload Custom PDF / TXT Document(s)"],
-    horizontal=True
-)
+mode = st.radio("Document Source:", ["Built-in BookNook Doc", "Upload PDF / TXT"], horizontal=True)
+chunks = chunk_text(DEFAULT_DOC) if mode == "Built-in BookNook Doc" else []
+if mode == "Upload PDF / TXT":
+    files = st.file_uploader("Upload PDF or TXT", type=["pdf", "txt"], accept_multiple_files=True)
+    for f in files or []:
+        txt = "\n\n".join(p.extract_text() or "" for p in PdfReader(f).pages) if f.name.lower().endswith(".pdf") else f.read().decode("utf-8", errors="ignore")
+        chunks.extend(chunk_text(txt, f.name))
+    if chunks:
+        st.success(f"Indexed {len(files)} file(s) into {len(chunks)} chunks!")
 
-all_chunks = []
-if source_mode == "Use Built-in BookNook Knowledge Base":
-    all_chunks = chunk_text(DEFAULT_BOOKNOOK_DOC)
-else:
-    uploaded_files = st.file_uploader("Upload PDF or TXT files", type=["pdf", "txt"], accept_multiple_files=True)
-    if uploaded_files:
-        for f in uploaded_files:
-            if f.name.lower().endswith(".pdf"):
-                reader = PdfReader(f)
-                full_txt = "\n\n".join(page.extract_text() or "" for page in reader.pages)
-            else:
-                full_txt = f.read().decode("utf-8", errors="ignore")
-            all_chunks.extend(chunk_text(full_txt, source_name=f.name))
-        if all_chunks:
-            st.success(f"Indexed **{len(uploaded_files)}** file(s) into **{len(all_chunks)}** chunks!")
-
-if all_chunks:
-    corpus = [c["text"] for c in all_chunks]
-    vectorizer = FeatureUnion([
-        ("words", TfidfVectorizer(
-            stop_words=NOISE_WORDS,
-            token_pattern=r"[a-zA-Z0-9_]+|==|!=|<=|>=",
-            ngram_range=(1, 2),
-            sublinear_tf=True
-        )),
-        ("chars", TfidfVectorizer(
-            analyzer="char_wb",
-            ngram_range=(3, 5),
-            sublinear_tf=True
-        ))
+if chunks:
+    vec = FeatureUnion([
+        ("w", TfidfVectorizer(stop_words=NOISE, token_pattern=r"[a-zA-Z0-9_]+|==|!=|<=|>=", ngram_range=(1, 2), sublinear_tf=True)),
+        ("c", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), sublinear_tf=True))
     ])
-    tfidf_matrix = vectorizer.fit_transform(corpus)
+    mat = vec.fit_transform([c["text"] for c in chunks])
+    use_sem = mat.shape[0] > 15 and mat.shape[1] > 50
+    if use_sem:
+        svd = TruncatedSVD(n_components=min(80, mat.shape[0] - 1, mat.shape[1] - 1), random_state=42)
+        doc_sem = normalize(svd.fit_transform(mat))
 
-    use_semantic = tfidf_matrix.shape[0] > 15 and tfidf_matrix.shape[1] > 50
-    if use_semantic:
-        n_comp = min(80, tfidf_matrix.shape[0] - 1, tfidf_matrix.shape[1] - 1)
-        svd = TruncatedSVD(n_components=n_comp, random_state=42)
-        doc_sem = normalize(svd.fit_transform(tfidf_matrix))
-
-    input_mode = st.radio("How do you want to ask?", ["⌨️ Type Question", "🎙️ Speak Question (Voice)"], horizontal=True)
-
+    ask_mode = st.radio("Ask via:", ["⌨️ Type", "🎙️ Voice"], horizontal=True)
     user_q = ""
-    if input_mode == "⌨️ Type Question":
-        sample_q = st.selectbox(
-            "Quick Sample Questions:",
-            [
-                "Type my own question...",
-                "How long does shipping take?",
-                "What's your return policy?",
-                "What do I get with BookNook Plus?",
-                "What are your customer support hours?",
-                "What is the capital of France?"
-            ]
-        )
-        user_q = st.text_input("Enter your question:", value="" if sample_q == "Type my own question..." else sample_q)
+    if ask_mode == "⌨️ Type":
+        user_q = st.text_input("Enter your question:")
     else:
-        audio_val = st.audio_input("Click the mic and speak your question:")
-        if audio_val is not None:
-            if not groq_key.strip():
-                st.error("Please enter your Groq API Key (gsk_...) in the left sidebar first!")
-            else:
-                try:
-                    with st.spinner("Transcribing your voice with Whisper..."):
-                        spoken_text = transcribe_voice(groq_key, audio_val)
-                    user_q = st.text_input("🗣️ Transcribed Question (edit if needed):", value=spoken_text)
-                except Exception as e:
-                    st.error(f"Voice Transcription Error: {e}")
+        audio = st.audio_input("Click mic & speak:")
+        if audio and groq_key.strip():
+            with st.spinner("Transcribing..."):
+                spoken = transcribe_voice(groq_key, audio)
+            user_q = st.text_input("🗣️ Transcribed (edit if needed):", value=spoken)
 
     if user_q.strip():
-        q_tfidf = vectorizer.transform([user_q])
-        lex_scores = cosine_similarity(q_tfidf, tfidf_matrix).flatten()
-        if use_semantic:
-            q_sem = normalize(svd.transform(q_tfidf))
-            sem_scores = (doc_sem @ q_sem.T).flatten()
-            scores = 0.6 * lex_scores + 0.4 * sem_scores
-        else:
-            scores = lex_scores
+        qv = vec.transform([user_q])
+        scores = cosine_similarity(qv, mat).flatten()
+        if use_sem:
+            scores = 0.6 * scores + 0.4 * (doc_sem @ normalize(svd.transform(qv)).T).flatten()
+        top_idx = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
 
-        k_val = min(top_k, len(all_chunks))
-        top_indices = np.argsort(scores)[::-1][:k_val]
-        best_score = scores[top_indices[0]]
-
-        if best_score < 0.04:
-            st.warning("**Answer:** I don't know — the answer is not in the provided document context.")
+        if scores[top_idx[0]] < 0.04:
+            st.warning("**Answer:** I don't know.")
         elif not groq_key.strip():
-            st.error("Please enter your Groq API Key (gsk_...) in the left sidebar!")
+            st.error("Enter Groq API Key in sidebar!")
         else:
-            context_text = "\n\n".join(all_chunks[i]["text"] for i in top_indices)
-            try:
-                with st.spinner("Generating semantic grounded answer..."):
-                    ans = ask_groq_llm(groq_key, user_q, context_text)
-                if "i don't know" in ans.lower():
-                    st.warning(f"**Answer:**\n\n{ans}")
-                else:
-                    st.success(f"**Answer:**\n\n{ans}")
-            except Exception as e:
+            ctx = "\n\n".join(chunks[i]["text"] for i in top_idx)
+            with st.spinner("Answering..."):
+                ans = ask_llm(groq_key, user_q, ctx)
+            st.success(f"**Answer:**\n\n{ans}")
+
+        st.subheader("🔍 Retrieved Source Chunks")
+        for r, i in enumerate(top_idx, 1):
+            st.markdown(f"**Rank {r}** — `{chunks[i]['source']}` (`{scores[i]:.2f}`)")
+            st.caption(chunks[i]["text"])

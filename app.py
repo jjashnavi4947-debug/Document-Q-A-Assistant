@@ -9,10 +9,10 @@ import numpy as np
 import re
 from groq import Groq
 
-st.set_page_config(page_title="Document Q&A Assistant (RAG)", page_icon="📚", layout="centered")
+st.set_page_config(page_title="Voice & Text Document Q&A (RAG)", page_icon="🎙️", layout="centered")
 
-st.title("📚 Document Q&A Assistant (RAG + Groq LLM)")
-st.write("Upload any PDF/TXT or use the built-in BookNook document, retrieve semantically relevant chunks, and get exact grounded answers.")
+st.title("🎙️ Voice & Text Document Q&A Assistant (RAG)")
+st.write("Upload any PDF/TXT or use the built-in BookNook document—type OR speak your question to get exact grounded answers.")
 
 DEFAULT_BOOKNOOK_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books, and our mission is to help readers discover books they won't find on the shelves of big chain stores.
 
@@ -66,6 +66,15 @@ def get_active_text_model(client):
         and "guard" not in m.lower()
     ]
     return other_models[0] if other_models else "llama-3.3-70b-versatile"
+
+def transcribe_voice(api_key, audio_file):
+    client = Groq(api_key=api_key.strip())
+    transcription = client.audio.transcriptions.create(
+        file=(audio_file.name, audio_file.getvalue()),
+        model="whisper-large-v3-turbo",
+        temperature=0.0
+    )
+    return transcription.text.strip()
 
 def ask_groq_llm(api_key, question, context):
     client = Groq(api_key=api_key.strip())
@@ -134,25 +143,40 @@ if all_chunks:
     ])
     tfidf_matrix = vectorizer.fit_transform(corpus)
 
-    # Hybrid Semantic (LSA) + Lexical retrieval so typos & paraphrased meanings match
     use_semantic = tfidf_matrix.shape[0] > 15 and tfidf_matrix.shape[1] > 50
     if use_semantic:
         n_comp = min(80, tfidf_matrix.shape[0] - 1, tfidf_matrix.shape[1] - 1)
         svd = TruncatedSVD(n_components=n_comp, random_state=42)
         doc_sem = normalize(svd.fit_transform(tfidf_matrix))
 
-    sample_q = st.selectbox(
-        "Quick Sample Questions:",
-        [
-            "Type my own question...",
-            "How long does shipping take?",
-            "What's your return policy?",
-            "What do I get with BookNook Plus?",
-            "What are your customer support hours?",
-            "What is the capital of France?"
-        ]
-    )
-    user_q = st.text_input("Enter your question:", value="" if sample_q == "Type my own question..." else sample_q)
+    input_mode = st.radio("How do you want to ask?", ["⌨️ Type Question", "🎙️ Speak Question (Voice)"], horizontal=True)
+
+    user_q = ""
+    if input_mode == "⌨️ Type Question":
+        sample_q = st.selectbox(
+            "Quick Sample Questions:",
+            [
+                "Type my own question...",
+                "How long does shipping take?",
+                "What's your return policy?",
+                "What do I get with BookNook Plus?",
+                "What are your customer support hours?",
+                "What is the capital of France?"
+            ]
+        )
+        user_q = st.text_input("Enter your question:", value="" if sample_q == "Type my own question..." else sample_q)
+    else:
+        audio_val = st.audio_input("Click the mic and speak your question:")
+        if audio_val is not None:
+            if not groq_key.strip():
+                st.error("Please enter your Groq API Key (gsk_...) in the left sidebar first!")
+            else:
+                try:
+                    with st.spinner("Transcribing your voice with Whisper..."):
+                        user_q = transcribe_voice(groq_key, audio_val)
+                    st.info(f"🗣️ **You asked:** {user_q}")
+                except Exception as e:
+                    st.error(f"Voice Transcription Error: {e}")
 
     if user_q.strip():
         q_tfidf = vectorizer.transform([user_q])
@@ -186,5 +210,3 @@ if all_chunks:
 
         st.subheader(f"🔍 Top-{k_val} Retrieved Source Chunks")
         for rank, idx in enumerate(top_indices, 1):
-            st.markdown(f"**Rank {rank}** — `{all_chunks[idx]['source']}` (Score: `{scores[idx]:.2f}`)")
-            st.caption(all_chunks[idx]["text"])

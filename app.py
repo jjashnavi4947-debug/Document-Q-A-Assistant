@@ -64,7 +64,11 @@ def ask_llm(api_key, question, context):
         "Answer ONLY from Context. If Context has code for the question, give 1 short sentence + ONLY the exact ```python ``` code block. "
         "If Context has no code, give ONLY 1-2 short direct sentences. If unrelated, reply ONLY: I don't know."
     )
-    for model_name in ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]:
+    avail = [
+        m.id for m in client.models.list().data
+        if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai"])
+    ]
+    for model_name in avail:
         try:
             res = client.chat.completions.create(
                 model=model_name,

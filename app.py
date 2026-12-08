@@ -72,6 +72,34 @@ def learn_document(file_blobs):
 def get_client(api_key):
     return Groq(api_key=api_key.strip())
 
+def get_models(client):
+    return [
+        m.id for m in client.models.list().data
+        if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen"])
+    ]
+
+def fix_voice_query(api_key, raw_q):
+    client = get_client(api_key)
+    prompt = (
+        "Fix any speech-to-text misheard AI/Python technical terms in this query "
+        "(e.g., 'rock'/'rack'/'rag' -> 'RAG', 'yellamma'/'elm'/'llm' -> 'LLM', 'num pie' -> 'NumPy', 'pandas' -> 'Pandas'). "
+        "Return ONLY the corrected clean question, nothing else."
+    )
+    for m in get_models(client):
+        try:
+            res = client.chat.completions.create(
+                model=m,
+                temperature=0.0,
+                max_tokens=50,
+                messages=[{"role": "system", "content": prompt}, {"role": "user", "content": raw_q}]
+            )
+            fixed = (res.choices[0].message.content or "").strip()
+            if fixed:
+                return fixed
+        except Exception:
+            continue
+    return raw_q
+
 def ask_llm(api_key, question, context):
     client = get_client(api_key)
     sys_msg = (
@@ -82,11 +110,7 @@ def ask_llm(api_key, question, context):
         "3. If Context has NO code: output ONLY ONE crisp, direct sentence.\n"
         "4. If the Context does NOT directly answer the specific question asked, output ONLY: I don't know, this isn't in the document."
     )
-    avail = [
-        m.id for m in client.models.list().data
-        if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen"])
-    ]
-    for m in avail:
+    for m in get_models(client):
         try:
             res = client.chat.completions.create(
                 model=m,
@@ -131,6 +155,7 @@ if learned:
         </button>
         <script>
         let activeRec = null;
+        let stopTimer = null;
         function setVal(el, val) {
           const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
           setter.call(el, val);
@@ -140,28 +165,39 @@ if learned:
         }
         function oneClickSpeak() {
           const btn = document.getElementById('sBtn');
-          if (activeRec) { try { activeRec.abort(); } catch(e) {} activeRec = null; }
+          if (activeRec) { try { activeRec.stop(); } catch(e) {} return; }
           const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
           if (!SR) { alert('Use Chrome or Edge'); return; }
           const rec = new SR();
           activeRec = rec;
-          rec.lang = 'en-US';
-          rec.interimResults = false;
+          rec.lang = 'en-IN';
+          rec.continuous = true;
+          rec.interimResults = true;
           btn.style.background = '#059669';
           btn.innerText = '🟢 Listening';
-          let heard = '';
-          rec.onresult = (e) => { heard = e.results[0][0].transcript; };
+          let fullText = '';
+          rec.onresult = (e) => {
+            let temp = '';
+            for (let i = 0; i < e.results.length; i++) {
+              temp += e.results[i][0].transcript + ' ';
+            }
+            fullText = temp.trim();
+            clearTimeout(stopTimer);
+            stopTimer = setTimeout(() => { try { rec.stop(); } catch(err) {} }, 1500);
+          };
           rec.onend = () => {
+            clearTimeout(stopTimer);
             btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
             btn.innerText = '🎙️ Speak';
             activeRec = null;
-            if (heard.trim()) {
+            if (fullText.trim()) {
               const inputs = window.parent.document.querySelectorAll('input[type="text"]');
               const qBox = inputs[inputs.length - 1];
-              if (qBox) { qBox.focus(); setVal(qBox, heard.trim()); }
+              if (qBox) { qBox.focus(); setVal(qBox, fullText.trim()); }
             }
           };
           rec.onerror = () => {
+            clearTimeout(stopTimer);
             btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
             btn.innerText = '🎙️ Speak';
             activeRec = null;
@@ -176,9 +212,10 @@ if learned:
         st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
 
     if user_q.strip():
-        q_emb = embedder.encode([user_q], normalize_embeddings=True)[0]
+        clean_q = fix_voice_query(groq_key, user_q) if groq_key.strip() else user_q
+        q_emb = embedder.encode([clean_q], normalize_embeddings=True)[0]
         sem_scores = doc_embs @ q_emb
-        q_words = [w for w in re.findall(r'\w+', user_q.lower()) if len(w) > 1]
+        q_words = [w for w in re.findall(r'\w+', clean_q.lower()) if len(w) > 1]
         kw_scores = np.array([
             sum(1 for w in q_words if w in c["text"].lower()) / max(1, len(q_words))
             for c in chunks
@@ -192,13 +229,10 @@ if learned:
             st.error("Enter Groq API Key in sidebar!")
         else:
             ctx = "\n\n".join(chunks[i]["text"] for i in top_idx)
-            ans = ask_llm(groq_key, user_q, ctx)
+            ans = ask_llm(groq_key, clean_q, ctx)
             if "i don't know" in ans.lower():
                 st.warning(f"**Answer:** {ans}")
             else:
                 st.success(f"**Answer:**\n\n{ans}")
 
         st.subheader("🔍 Top Matched Sections")
-        for r, i in enumerate(top_idx[:4], 1):
-            st.markdown(f"**Rank {r}** — {chunks[i]['source']} (Match Score: `{scores[i]:.2f}`)")
-            st.caption(chunks[i]["text"])

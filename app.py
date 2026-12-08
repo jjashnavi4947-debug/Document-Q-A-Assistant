@@ -12,27 +12,36 @@ st.write("Upload any PDF/TXT or use the built-in BookNook document, retrieve rel
 
 DEFAULT_BOOKNOOK_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books, and our mission is to help readers discover books they won't find on the shelves of big chain stores.
 
-Standard shipping takes 3 to 5 business days and is free on orders over $30. Orders under $30 have a flat shipping fee of $4.99. We also ship internationally to over 20 countries, with delivery times of 7 to 14 business days depending on the destination.
+Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. We also ship internationally to over 20 countries, with delivery times of 7 to 14 business days depending on the destination.
 
 We accept returns within 30 days of delivery, as long as the book is in its original condition. Refunds are issued to the original payment method and typically appear within 5 to 7 business days after we receive the returned item. Digital e-book purchases are non-refundable.
 
-BookNook Plus is our paid membership program, priced at $39 per year. Members get free shipping on every order regardless of amount, early access to pre-orders, and a permanent 10% discount on all print books.
+BookNook Plus is our paid membership program, priced at \$39 per year. Members get free shipping on every order regardless of amount, early access to pre-orders, and a permanent 10% discount on all print books.
 
 Our customer support team is available Monday through Saturday, 9:00 AM to 6:00 PM. You can reach us by email at support@booknook.com, through live chat on our website, or by phone at 1-800-555-0199."""
 
-def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=350, overlap=50):
+def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=1000, overlap=150):
     paragraphs = [p.strip() for p in text.strip().split("\n\n") if p.strip()]
     chunks = []
+    current = ""
     for p in paragraphs:
-        if len(p) <= chunk_size + 100:
-            chunks.append({"source": source_name, "text": p})
+        if len(current) + len(p) + 2 <= chunk_size:
+            current = f"{current}\n\n{p}".strip()
         else:
-            start = 0
-            while start < len(p):
-                piece = p[start:start + chunk_size].strip()
-                if piece:
-                    chunks.append({"source": source_name, "text": piece})
-                start += max(1, chunk_size - overlap)
+            if current:
+                chunks.append({"source": source_name, "text": current})
+            if len(p) <= chunk_size:
+                current = p
+            else:
+                start = 0
+                while start < len(p):
+                    piece = p[start:start + chunk_size].strip()
+                    if piece:
+                        chunks.append({"source": source_name, "text": piece})
+                    start += max(1, chunk_size - overlap)
+                current = ""
+    if current:
+        chunks.append({"source": source_name, "text": current})
     return chunks
 
 def get_active_text_model(client):
@@ -56,15 +65,18 @@ def ask_groq_llm(api_key, question, context):
     client = Groq(api_key=api_key.strip())
     active_model = get_active_text_model(client)
     system_prompt = (
-        "You are a strict document Q&A assistant. Answer the user's question in ONE short, exact sentence "
-        "using ONLY the facts explicitly stated in the provided Context. "
-        "Do NOT guess, extrapolate, or use outside knowledge. "
-        "If the context does not directly answer the specific question asked, reply ONLY with: I don't know."
+        "You are a strict, thorough document Q&A assistant. Answer the user's question completely "
+        "using ONLY the information and code present in the provided Context. "
+        "MANDATORY RULE: Whenever the Context contains ANY Python/SQL code, function, formula, or code example "
+        "related to the user's question, you MUST reproduce the ENTIRE code block verbatim inside ```python ``` fences "
+        "along with the explanation from the Context. Never omit or summarize code. "
+        "Do NOT guess or use outside knowledge. "
+        "If the Context does not contain the answer to the user's question, reply ONLY with: I don't know."
     )
     completion = client.chat.completions.create(
         model=active_model,
         temperature=0.0,
-        max_tokens=150,
+        max_tokens=500,
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}
@@ -135,9 +147,9 @@ if all_chunks:
                 with st.spinner("Generating exact grounded answer..."):
                     ans = ask_groq_llm(groq_key, user_q, context_text)
                 if "i don't know" in ans.lower():
-                    st.warning(f"**Answer:** {ans}")
+                    st.warning(f"**Answer:**\n\n{ans}")
                 else:
-                    st.success(f"**Answer:** {ans}")
+                    st.success(f"**Answer:**\n\n{ans}")
             except Exception as e:
                 st.error(f"Groq API Error: {e}")
 

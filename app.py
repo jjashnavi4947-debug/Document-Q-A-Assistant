@@ -9,7 +9,7 @@ from groq import Groq
 
 st.set_page_config(page_title="Semantic Document Q&A (RAG)", page_icon="🧠", layout="centered")
 st.title("🧠 Semantic Document Q&A Assistant (RAG)")
-st.write("Understands the real meaning of your question—speak or type, then click ➡️ for instant answers.")
+st.write("Understands the real meaning of your question—click Speak or type for instant grounded answers.")
 
 if "reset_id" not in st.session_state:
     st.session_state.reset_id = 0
@@ -121,7 +121,7 @@ if index_data:
       <button id="micBtn" onclick="startMic()" style="background:linear-gradient(135deg,#4F46E5,#2563EB); color:white; border:none; padding:10px 20px; border-radius:8px; font-weight:600; cursor:pointer; font-size:14px; box-shadow:0 3px 8px rgba(37,99,235,0.3);">
         🎙️ Speak Question
       </button>
-      <span id="status" style="font-size:13px; color:#475569;">Click Speak → wait for GREEN → speak, then click ➡️</span>
+      <span id="status" style="font-size:13px; color:#475569;">Click Speak → wait for GREEN → speak</span>
     </div>
     <script>
     function setReactInput(el, val) {
@@ -129,6 +129,7 @@ if index_data:
       setter.call(el, val);
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
     }
     function startMic() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -157,7 +158,7 @@ if index_data:
         btn.innerText = '🎙️ Speak Question';
         if (finalTxt.trim()) {
           const clean = finalTxt.trim();
-          st.innerText = '✅ "' + clean + '" — Now click ➡️';
+          st.innerText = '✅ Heard: "' + clean + '"';
           const inputs = window.parent.document.querySelectorAll('input[type="text"]');
           const qBox = inputs[inputs.length - 1];
           if (qBox) {
@@ -179,19 +180,15 @@ if index_data:
     </script>
     """, height=50)
 
-    c1, c2, c3 = st.columns([5, 1, 1])
+    c1, c2 = st.columns([5, 1])
     with c1:
         user_q = st.text_input("Enter or speak your question:", key=f"q_input_{st.session_state.reset_id}")
     with c2:
         st.write("")
         st.write("")
-        ask_clicked = st.button("➡️", use_container_width=True)
-    with c3:
-        st.write("")
-        st.write("")
         st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
 
-    if (ask_clicked or user_q.strip()) and user_q.strip():
+    if user_q.strip():
         q_emb = embedder.encode([user_q], normalize_embeddings=True)[0]
         scores = doc_embs @ q_emb
         top_idx = np.argsort(scores)[::-1][:min(top_k, len(chunks))]

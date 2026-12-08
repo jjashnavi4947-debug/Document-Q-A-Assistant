@@ -75,7 +75,7 @@ def ask_llm(api_key, question, context):
     client = get_client(api_key)
     sys_msg = (
         "You are an intelligent semantic document Q&A assistant. Understand the true meaning and intent of the user's question, "
-        "even if they use different words, synonyms, or minor speech-to-text typos.\n"
+        "even if they use different words, acronyms (like LLM = Large Language Model), synonyms, or minor typos.\n"
         "Answer ONLY using the related facts and code in the provided Context.\n"
         "1. If Context has code for the asked concept: give 1 short sentence + ONLY the exact ```python ``` code block.\n"
         "2. If Context has NO code: give ONLY the exact direct answer in 1-2 short sentences.\n"
@@ -101,7 +101,7 @@ def ask_llm(api_key, question, context):
 with st.sidebar:
     st.header("🔑 Groq API Key")
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", type="password")
-    top_k = st.slider("Top-K Semantic Chunks", 1, 5, 4)
+    top_k = st.slider("Top-K Semantic Chunks", 1, 5, 5)
 
 mode = st.radio("Document Source:", ["Built-in BookNook Doc", "Upload PDF / TXT"], horizontal=True)
 blobs = (("__DEFAULT__", DEFAULT_DOC.encode("utf-8")),) if mode == "Built-in BookNook Doc" else ()
@@ -177,7 +177,7 @@ if index_data:
         scores = doc_embs @ q_emb
         top_idx = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
 
-        if scores[top_idx[0]] < 0.25:
+        if scores[top_idx[0]] < 0.15:
             st.warning("**Answer:** I don't know.")
         elif not groq_key.strip():
             st.error("Enter Groq API Key in sidebar!")

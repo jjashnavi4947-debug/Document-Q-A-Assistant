@@ -37,13 +37,20 @@ def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=350, overlap=
 
 def get_active_text_model(client):
     models = [m.id for m in client.models.list().data]
-    text_models = [
+    llama_models = [
         m for m in models
-        if any(k in m.lower() for k in ["llama", "qwen", "gemma", "mixtral", "deepseek"])
+        if "llama" in m.lower()
         and "guard" not in m.lower()
         and "vision" not in m.lower()
     ]
-    return text_models[0] if text_models else "llama-3.3-70b-versatile"
+    if llama_models:
+        return llama_models[0]
+    other_models = [
+        m for m in models
+        if any(k in m.lower() for k in ["gemma", "mixtral", "qwen", "deepseek"])
+        and "guard" not in m.lower()
+    ]
+    return other_models[0] if other_models else "llama-3.3-70b-versatile"
 
 def ask_groq_llm(api_key, question, context):
     client = Groq(api_key=api_key.strip())
@@ -57,6 +64,7 @@ def ask_groq_llm(api_key, question, context):
     completion = client.chat.completions.create(
         model=active_model,
         temperature=0.0,
+        max_tokens=150,
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}
@@ -137,4 +145,3 @@ if all_chunks:
         for rank, idx in enumerate(top_indices, 1):
             st.markdown(f"**Rank {rank}** — `{all_chunks[idx]['source']}` (Score: `{scores[idx]:.2f}`)")
             st.caption(all_chunks[idx]["text"])
-            

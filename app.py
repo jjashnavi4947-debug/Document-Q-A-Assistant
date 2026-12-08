@@ -85,9 +85,13 @@ def ask_llm(api_key, question, context):
         "You are a strict document Q&A assistant. Answer ONLY the exact question asked using ONLY the provided Context. "
         "1. If Context has code for the question: give 1 short sentence + ONLY the exact ```python ``` code block. "
         "2. If Context has NO code: give ONLY the exact direct answer in 1-2 short sentences. "
-        "3. If Context does not answer the question, reply ONLY: I don't know."
+        "3. Only if Context has NO related information at all, reply: I don't know."
     )
-    for m in ["llama-3.1-8b-instant", "llama-3.3-70b-versatile", "gemma2-9b-it"]:
+    avail = [
+        m.id for m in client.models.list().data
+        if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai"])
+    ]
+    for m in avail:
         try:
             res = client.chat.completions.create(
                 model=m,
@@ -103,7 +107,7 @@ def ask_llm(api_key, question, context):
 with st.sidebar:
     st.header("🔑 Groq API Key")
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", type="password")
-    top_k = st.slider("Top-K Chunks", 1, 5, 3)
+    top_k = st.slider("Top-K Chunks", 1, 5, 4)
 
 mode = st.radio("Document Source:", ["Built-in BookNook Doc", "Upload PDF / TXT"], horizontal=True)
 blobs = (("__DEFAULT__", DEFAULT_DOC.encode("utf-8")),) if mode == "Built-in BookNook Doc" else ()
@@ -119,10 +123,10 @@ if index_data:
 
     components.html("""
     <div style="font-family:sans-serif; display:flex; align-items:center; gap:10px;">
-      <button onclick="startMic()" style="background:#ff4b4b; color:white; border:none; padding:8px 16px; border-radius:8px; font-weight:600; cursor:pointer; font-size:14px;">
+      <button onclick="startMic()" style="background:linear-gradient(135deg,#4F46E5,#2563EB); color:white; border:none; padding:9px 18px; border-radius:8px; font-weight:600; cursor:pointer; font-size:14px; box-shadow:0 2px 6px rgba(37,99,235,0.3);">
         🎙️ Speak Question
       </button>
-      <span id="status" style="font-size:13px; color:#555;">Click & speak — auto-submits instantly</span>
+      <span id="status" style="font-size:13px; color:#475569;">Click & speak — auto-submits instantly</span>
     </div>
     <script>
     function startMic() {
@@ -131,7 +135,7 @@ if index_data:
       const rec = new SR();
       rec.lang = 'en-IN';
       rec.interimResults = false;
-      document.getElementById('status').innerText = '🔴 Listening...';
+      document.getElementById('status').innerText = '🔵 Listening...';
       rec.onresult = (e) => {
         const text = e.results[0][0].transcript;
         document.getElementById('status').innerText = '✅ Heard: "' + text + '"';
@@ -148,7 +152,7 @@ if index_data:
       rec.start();
     }
     </script>
-    """, height=46)
+    """, height=48)
 
     c1, c2 = st.columns([5, 1])
     with c1:

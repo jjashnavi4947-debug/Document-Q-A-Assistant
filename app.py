@@ -1,5 +1,5 @@
 import streamlit as st
-from streamlit_mic_recorder import mic_recorder
+import streamlit.components.v1 as components
 from pypdf import PdfReader
 from sentence_transformers import SentenceTransformer
 import numpy as np
@@ -12,12 +12,9 @@ st.write("Upload any PDF/TXT or use the built-in BookNook document—ask via Typ
 
 if "reset_id" not in st.session_state:
     st.session_state.reset_id = 0
-if "voice_text" not in st.session_state:
-    st.session_state.voice_text = ""
 
 def do_reset():
     st.session_state.reset_id += 1
-    st.session_state.voice_text = ""
 
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. International shipping takes 7 to 14 business days.
@@ -52,18 +49,6 @@ def learn_doc(blobs):
         chunks.extend(chunk_text(txt, "BookNook_Policy.txt" if name == "__DEF__" else name))
     return (chunks, load_embedder().encode([c["text"] for c in chunks], normalize_embeddings=True)) if chunks else None
 
-@st.cache_data(show_spinner=False)
-def transcribe_neural(key, audio_bytes):
-    client = Groq(api_key=key.strip())
-    res = client.audio.transcriptions.create(
-        file=("voice.wav", audio_bytes),
-        model="whisper-large-v3-turbo",
-        language="en",
-        prompt="What is LLM? What is RAG? What is Groq? Retrieval-Augmented Generation, Large Language Model, Python, NumPy, Pandas, SQL, FAISS, Embeddings, LoRA, Transformers.",
-        temperature=0.0
-    )
-    return res.text.strip()
-
 def ask_groq(key, q, ctx):
     client = Groq(api_key=key.strip())
     sys = "Output ONLY the bare direct answer from Context with ZERO filler words. If Context has code: output ONLY the ```python ``` block. If no code: output ONLY ONE crisp sentence. If Context does not directly answer the specific question, output ONLY: I don't know, this isn't in the document."
@@ -90,26 +75,55 @@ if learned:
     chunks, embs = learned
     q_mode = st.radio("Choose Question Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], horizontal=True)
 
-    if q_mode == "🎙️ Voice-to-Text":
-        audio = mic_recorder(start_prompt="🎙️ Speak Now", stop_prompt="⏹️ Stop & Transcribe", just_once=True, key=f"mic_{st.session_state.reset_id}")
-        if audio and audio.get("bytes"):
-            if not groq_key.strip():
-                st.error("Enter Groq API Key in sidebar first!")
-            else:
-                st.session_state.voice_text = transcribe_neural(groq_key, audio["bytes"])
-
-    c1, c2, c3 = st.columns([5, 0.9, 1.2])
+    c1, c2 = st.columns([5, 1.2])
     with c1:
-        default_val = st.session_state.voice_text if q_mode == "🎙️ Voice-to-Text" else ""
-        user_q = st.text_input("Your Question:", value=default_val, key=f"q_{st.session_state.reset_id}_{hash(default_val)}")
+        user_q = st.text_input("Your Question:", key=f"q_{st.session_state.reset_id}")
     with c2:
-        st.write(""); st.write("")
-        send_clicked = st.button("⬆️", use_container_width=True)
-    with c3:
         st.write(""); st.write("")
         st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
 
-    if (send_clicked or user_q.strip()) and user_q.strip():
+    if q_mode == "🎙️ Voice-to-Text":
+        components.html("""
+        <div style="display:flex;align-items:center;gap:10px;font-family:sans-serif;">
+          <button id="b" onclick="go()" style="background:linear-gradient(135deg,#4F46E5,#2563EB);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-weight:600;cursor:pointer;font-size:13px;">🎙️ Speak Now</button>
+          <span id="s" style="font-size:13px;color:#334155;font-weight:500;">Click Speak Now — watch your words appear live below</span>
+        </div>
+        <script>
+        let rec=null, tmr=null;
+        function go(){
+          const b=document.getElementById('b'), s=document.getElementById('s');
+          if(rec){try{rec.stop();}catch(e){}return;}
+          const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+          if(!SR){s.innerText='Use Chrome/Edge';return;}
+          rec=new SR(); rec.lang='en-IN'; rec.continuous=true; rec.interimResults=true;
+          b.style.background='#059669'; b.innerText='🟢 Listening...'; s.innerText='🎙️ Speak now...';
+          let parts=[], inter='';
+          rec.onresult=(e)=>{
+            inter='';
+            for(let i=e.resultIndex;i<e.results.length;i++){
+              if(e.results[i].isFinal) parts.push(e.results[i][0].transcript.trim());
+              else inter+=e.results[i][0].transcript;
+            }
+            const live=(parts.join(' ')+' '+inter).trim();
+            s.innerText='🗣️ '+live;
+            const box=[...window.parent.document.querySelectorAll('input[type="text"]')].pop();
+            if(box){Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(box,live);box.dispatchEvent(new Event('input',{bubbles:true}));}
+            clearTimeout(tmr); tmr=setTimeout(()=>{try{rec.stop();}catch(err){}},1500);
+          };
+          rec.onend=()=>{
+            clearTimeout(tmr); b.style.background='linear-gradient(135deg,#4F46E5,#2563EB)'; b.innerText='🎙️ Speak Now'; rec=null;
+            const finalTxt=(parts.join(' ')+' '+inter).trim();
+            if(finalTxt){
+              s.innerText='✅ "'+finalTxt+'" (Press Enter in box above)';
+              const box=[...window.parent.document.querySelectorAll('input[type="text"]')].pop();
+              if(box){box.focus();}
+            }
+          };
+          rec.start();
+        }
+        </script>""", height=46)
+
+    if user_q.strip():
         qw = [w for w in re.findall(r'\w+', user_q.lower()) if len(w) > 1]
         kw = np.array([sum(1 for w in qw if w in c["text"].lower()) / max(1, len(qw)) for c in chunks])
         scores = 0.5 * (embs @ load_embedder().encode([user_q], normalize_embeddings=True)[0]) + 0.5 * kw
@@ -120,7 +134,10 @@ if learned:
             st.error("Enter Groq API Key in sidebar!")
         else:
             ans = ask_groq(groq_key, user_q, "\n\n".join(chunks[i]["text"] for i in top))
-            st.warning(f"**Answer:** {ans}") if "i don't know" in ans.lower() else st.success(f"**Answer:**\n\n{ans}")
+            if "i don't know" in ans.lower():
+                st.warning(f"**Answer:** {ans}")
+            else:
+                st.success(f"**Answer:**\n\n{ans}")
         st.subheader("🔍 Top Matched Sections")
         for r, i in enumerate(top[:4], 1):
             st.markdown(f"**Rank {r}** — {chunks[i]['source']} (`{scores[i]:.2f}`)")

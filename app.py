@@ -9,7 +9,7 @@ from groq import Groq
 
 st.set_page_config(page_title="Semantic Document Q&A (RAG)", page_icon="🧠", layout="centered")
 st.title("🧠 Semantic Document Q&A Assistant (RAG)")
-st.write("Understands the real meaning of your question—click Speak or type for instant grounded answers.")
+st.write("First learns your entire document, then answers any related question—by voice or text.")
 
 if "reset_id" not in st.session_state:
     st.session_state.reset_id = 0
@@ -47,25 +47,30 @@ def chunk_text(text, src="BookNook_Policy.txt", size=900, overlap=150):
 def load_embedder():
     return SentenceTransformer("all-MiniLM-L6-v2")
 
-@st.cache_resource(show_spinner=False)
-def build_semantic_index(file_blobs):
+@st.cache_resource(show_spinner="🧠 Reading & learning your entire document...")
+def learn_document(file_blobs):
     chunks = []
+    total_pages = 0
     for name, data in file_blobs:
         if name == "__DEFAULT__":
             txt = data.decode("utf-8")
             src = "BookNook_Policy.txt"
+            total_pages += 1
         elif name.lower().endswith(".pdf"):
-            txt = "\n\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(data)).pages)
+            reader = PdfReader(io.BytesIO(data))
+            total_pages += len(reader.pages)
+            txt = "\n\n".join(p.extract_text() or "" for p in reader.pages)
             src = name
         else:
             txt = data.decode("utf-8", errors="ignore")
             src = name
+            total_pages += 1
         chunks.extend(chunk_text(txt, src))
     if not chunks:
         return None
     model = load_embedder()
     embeddings = model.encode([c["text"] for c in chunks], normalize_embeddings=True)
-    return chunks, embeddings
+    return chunks, embeddings, total_pages
 
 @st.cache_resource(show_spinner=False)
 def get_client(api_key):
@@ -74,9 +79,10 @@ def get_client(api_key):
 def ask_llm(api_key, question, context):
     client = get_client(api_key)
     sys_msg = (
-        "You are an intelligent semantic document Q&A assistant. Understand the true meaning and intent of the user's question, "
-        "even if they ask a single word (like 'merge' or 'LLM') or use synonyms.\n"
-        "Answer ONLY using the related facts and code in the provided Context.\n"
+        "You have learned the user's document provided in the Context below. "
+        "Even if the user asks a very short question, a single keyword (like 'LLM', 'merge', 'RAG', 'shape'), or uses different words, "
+        "find the most relevant concept in the Context and answer clearly.\n"
+        "RULES:\n"
         "1. If Context has code for the asked concept: give 1 short sentence + ONLY the exact ```python ``` code block.\n"
         "2. If Context has NO code: give ONLY the exact direct answer in 1-2 short sentences.\n"
         "3. Only if the Context has completely unrelated topics and nothing relevant to the question, reply: I don't know."
@@ -90,8 +96,8 @@ def ask_llm(api_key, question, context):
             res = client.chat.completions.create(
                 model=m,
                 temperature=0.0,
-                max_tokens=300,
-                messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
+                max_tokens=320,
+                messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Learned Document Context:\n{context}\n\nUser Question: {question}"}]
             )
             txt = (res.choices[0].message.content or "").strip()
             if txt:
@@ -103,7 +109,7 @@ def ask_llm(api_key, question, context):
 with st.sidebar:
     st.header("🔑 Groq API Key")
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", type="password")
-    top_k = st.slider("Top-K Semantic Chunks", 1, 5, 5)
+    top_k = st.slider("Context Depth (Top-K Chunks)", 5, 12, 10)
 
 mode = st.radio("Document Source:", ["Built-in BookNook Doc", "Upload PDF / TXT"], horizontal=True)
 blobs = (("__DEFAULT__", DEFAULT_DOC.encode("utf-8")),) if mode == "Built-in BookNook Doc" else ()
@@ -112,15 +118,16 @@ if mode == "Upload PDF / TXT":
     if files:
         blobs = tuple((f.name, f.getvalue()) for f in files)
 
-index_data = build_semantic_index(blobs) if blobs else None
+learned = learn_document(blobs) if blobs else None
 
-if index_data:
-    chunks, doc_embs = index_data
+if learned:
+    chunks, doc_embs, total_pages = learned
     embedder = load_embedder()
+    st.info(f"✅ **Document Learned & Ready!** ({total_pages} page(s), {len(chunks)} knowledge sections indexed)")
 
     c1, c2, c3 = st.columns([5, 1.3, 1.2])
     with c1:
-        user_q = st.text_input("Enter or speak your question:", key=f"q_input_{st.session_state.reset_id}")
+        user_q = st.text_input("Ask anything from the learned document:", key=f"q_input_{st.session_state.reset_id}")
     with c2:
         st.write("")
         st.write("")
@@ -185,7 +192,7 @@ if index_data:
         scores = 0.5 * sem_scores + 0.5 * kw_scores
         top_idx = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
 
-        if scores[top_idx[0]] < 0.12:
+        if scores[top_idx[0]] < 0.08:
             st.warning("**Answer:** I don't know.")
         elif not groq_key.strip():
             st.error("Enter Groq API Key in sidebar!")
@@ -197,7 +204,7 @@ if index_data:
             else:
                 st.success(f"**Answer:**\n\n{ans}")
 
-        st.subheader("🔍 Top Semantically Retrieved Chunks")
-        for r, i in enumerate(top_idx, 1):
-            st.markdown(f"**Rank {r}** — {chunks[i]['source']} (Score: `{scores[i]:.2f}`)")
+        st.subheader("🔍 Top Matched Sections from Learned Document")
+        for r, i in enumerate(top_idx[:4], 1):
+            st.markdown(f"**Rank {r}** — {chunks[i]['source']} (Match Score: `{scores[i]:.2f}`)")
             st.caption(chunks[i]["text"])

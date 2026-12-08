@@ -16,7 +16,6 @@ if "reset_id" not in st.session_state:
 
 def do_reset():
     st.session_state.reset_id += 1
-    st.query_params.clear()
 
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 
@@ -142,17 +141,20 @@ if learned:
     chunks, doc_embs = learned
     embedder = load_embedder()
 
-    voice_q = st.query_params.get("vq", "")
-    default_mode_idx = 1 if voice_q else 0
-    input_method = st.radio("Choose Question Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], index=default_mode_idx, horizontal=True)
+    input_method = st.radio("Choose Question Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], horizontal=True)
 
-    c1, c2 = st.columns([5, 1.2])
-    with c1:
-        user_q = st.text_input("Your Question:", value=voice_q, key=f"q_input_{st.session_state.reset_id}")
-    with c2:
-        st.write("")
-        st.write("")
-        st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
+    with st.form(key=f"q_form_{st.session_state.reset_id}", clear_on_submit=False):
+        c1, c2, c3 = st.columns([5, 1.1, 1.1])
+        with c1:
+            user_q = st.text_input("Your Question:")
+        with c2:
+            st.write("")
+            st.write("")
+            submitted = st.form_submit_button("Ask", use_container_width=True)
+        with c3:
+            st.write("")
+            st.write("")
+            st.form_submit_button("🔄 Reset", on_click=do_reset, use_container_width=True)
 
     if input_method == "🎙️ Voice-to-Text":
         components.html("""
@@ -199,9 +201,15 @@ if learned:
             const spoken = (finalParts.join(' ') + ' ' + lastInterim).trim();
             if (spoken) {
               st.innerText = '✅ "' + spoken + '"';
-              const url = new URL(window.parent.location.href);
-              url.searchParams.set('vq', spoken);
-              window.parent.location.href = url.toString();
+              const inputs = window.parent.document.querySelectorAll('input[type="text"]');
+              const qBox = inputs[inputs.length - 1];
+              if (qBox) {
+                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                setter.call(qBox, spoken);
+                qBox.dispatchEvent(new Event('input', { bubbles: true }));
+                const askBtn = qBox.closest('form').querySelector('button');
+                setTimeout(() => { if (askBtn) askBtn.click(); }, 120);
+              }
             }
           };
           rec.onerror = () => {
@@ -215,21 +223,9 @@ if learned:
         </script>
         """, height=46)
 
-    if user_q.strip():
+    if submitted and user_q.strip():
         clean_q = fix_voice_query(groq_key, user_q) if (groq_key.strip() and input_method == "🎙️ Voice-to-Text") else user_q
         q_emb = embedder.encode([clean_q], normalize_embeddings=True)[0]
         sem_scores = doc_embs @ q_emb
         q_words = [w for w in re.findall(r'\w+', clean_q.lower()) if len(w) > 1]
         kw_scores = np.array([
-            sum(1 for w in q_words if w in c["text"].lower()) / max(1, len(q_words))
-            for c in chunks
-        ])
-        scores = 0.5 * sem_scores + 0.5 * kw_scores
-        top_idx = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
-
-        if scores[top_idx[0]] < 0.15:
-            st.warning("**Answer:** I don't know, this isn't in the document.")
-        elif not groq_key.strip():
-            st.error("Enter Groq API Key in sidebar!")
-        else:
-            ctx = "\n\n".join(chunks[i]["text"] for i in top_idx)

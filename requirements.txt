@@ -1,5 +1,5 @@
 streamlit
 pypdf
-scikit-learn
+sentence-transformers
 numpy
 groq

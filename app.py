@@ -54,7 +54,7 @@ def get_models(client):
 
 def clean_query(key, q):
     client = Groq(api_key=key.strip())
-    sys = "Fix misheard AI/Python terms in this voice query (rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, num pie -> NumPy). Return ONLY the corrected question."
+    sys = "Fix misheard words in this voice query (rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag). Return ONLY the corrected question."
     for m in get_models(client):
         try:
             r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=40, messages=[{"role": "system", "content": sys}, {"role": "user", "content": q}])
@@ -89,12 +89,12 @@ if learned:
     chunks, embs = learned
     q_mode = st.radio("Choose Question Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], horizontal=True)
 
-    c1, c2, c3 = st.columns([5, 1, 1.2])
+    c1, c2, c3 = st.columns([4.8, 1.3, 1.2])
     with c1:
         user_q = st.text_input("Your Question:", key=f"q_{st.session_state.reset_id}")
     with c2:
         st.write(""); st.write("")
-        ask_btn = st.button("Ask", use_container_width=True)
+        search_btn = st.button("🔍 Search", use_container_width=True)
     with c3:
         st.write(""); st.write("")
         st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
@@ -112,7 +112,7 @@ if learned:
           if(rec){try{rec.stop();}catch(e){}return;}
           const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
           if(!SR){s.innerText='Use Chrome/Edge';return;}
-          rec=new SR(); rec.lang='en-IN'; rec.continuous=true; rec.interimResults=true;
+          rec=new SR(); rec.lang='en-US'; rec.continuous=true; rec.interimResults=true;
           b.style.background='#059669'; b.innerText='🟢 Listening...'; s.innerText='🎙️ Listening...';
           let parts=[], inter='';
           rec.onresult=(e)=>{
@@ -134,7 +134,7 @@ if learned:
                 Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(box,txt);
                 box.dispatchEvent(new Event('input',{bubbles:true}));
                 box.dispatchEvent(new Event('change',{bubbles:true}));
-                const btn=[...window.parent.document.querySelectorAll('button')].find(x=>x.innerText.trim()==='Ask');
+                const btn=[...window.parent.document.querySelectorAll('button')].find(x=>x.innerText.includes('Search'));
                 setTimeout(()=>{if(btn)btn.click();},150);
               }
             }
@@ -143,7 +143,7 @@ if learned:
         }
         </script>""", height=72)
 
-    if (ask_btn or user_q.strip()) and user_q.strip():
+    if (search_btn or user_q.strip()) and user_q.strip():
         final_q = clean_query(groq_key, user_q) if (groq_key.strip() and q_mode == "🎙️ Voice-to-Text") else user_q
         qw = [w for w in re.findall(r'\w+', final_q.lower()) if len(w) > 1]
         kw = np.array([sum(1 for w in qw if w in c["text"].lower()) / max(1, len(qw)) for c in chunks])

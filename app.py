@@ -1,4 +1,5 @@
 import streamlit as st
+import streamlit.components.v1 as components
 from pypdf import PdfReader
 from sentence_transformers import SentenceTransformer
 import numpy as np
@@ -48,23 +49,25 @@ def learn_doc(blobs):
         chunks.extend(chunk_text(txt, "BookNook_Policy.txt" if name == "__DEF__" else name))
     return (chunks, load_embedder().encode([c["text"] for c in chunks], normalize_embeddings=True)) if chunks else None
 
-@st.cache_data(show_spinner=False)
-def speech_to_text(key, audio_bytes, audio_name):
+def get_models(client):
+    return [m.id for m in client.models.list().data if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen"])]
+
+def clean_query(key, q):
     client = Groq(api_key=key.strip())
-    res = client.audio.transcriptions.create(
-        file=(audio_name, audio_bytes),
-        model="whisper-large-v3-turbo",
-        language="en",
-        prompt="What is RAG? What is LLM? What is LangChain? What is Groq? Retrieval-Augmented Generation, Large Language Model, Python, NumPy, Pandas, SQL, FAISS, Embeddings, LoRA, Transformers.",
-        temperature=0.0
-    )
-    return res.text.strip()
+    sys = "Fix misheard AI/Python terms in this voice query (rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, num pie -> NumPy). Return ONLY the corrected question."
+    for m in get_models(client):
+        try:
+            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=40, messages=[{"role": "system", "content": sys}, {"role": "user", "content": q}])
+            if r.choices[0].message.content.strip():
+                return r.choices[0].message.content.strip()
+        except Exception:
+            continue
+    return q
 
 def ask_groq(key, q, ctx):
     client = Groq(api_key=key.strip())
     sys = "Output ONLY the bare direct answer from Context with ZERO filler words. If Context has code: output ONLY the ```python ``` block. If no code: output ONLY ONE crisp sentence. If Context does not directly answer the specific question, output ONLY: I don't know, this isn't in the document."
-    models = [m.id for m in client.models.list().data if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen"])]
-    for m in models:
+    for m in get_models(client):
         try:
             r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=200, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
             if r.choices[0].message.content.strip():
@@ -85,35 +88,73 @@ learned = learn_doc(blobs) if blobs else None
 if learned:
     chunks, embs = learned
     q_mode = st.radio("Choose Question Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], horizontal=True)
-    c1, c2 = st.columns([5, 1.2])
+
+    c1, c2, c3 = st.columns([5, 1, 1.2])
+    with c1:
+        user_q = st.text_input("Your Question:", key=f"q_{st.session_state.reset_id}")
     with c2:
+        st.write(""); st.write("")
+        ask_btn = st.button("Ask", use_container_width=True)
+    with c3:
         st.write(""); st.write("")
         st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
 
-    user_q = ""
-    with c1:
-        if q_mode == "⌨️ Type Question":
-            user_q = st.text_input("Your Question:", key=f"t_{st.session_state.reset_id}")
-        else:
-            audio = st.audio_input("Click mic → wait 1 sec → speak full question → stop:", key=f"v_{st.session_state.reset_id}")
-            if audio:
-                if not groq_key.strip():
-                    st.error("Enter Groq API Key in sidebar first!")
-                else:
-                    spoken = speech_to_text(groq_key, audio.getvalue(), audio.name)
-                    user_q = st.text_input("🗣️ Recognized Question:", value=spoken, key=f"vq_{st.session_state.reset_id}_{hash(spoken)}")
+    if q_mode == "🎙️ Voice-to-Text":
+        components.html("""
+        <div style="font-family:sans-serif;">
+          <button id="b" onclick="go()" style="background:linear-gradient(135deg,#4F46E5,#2563EB);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-weight:600;cursor:pointer;font-size:13px;">🎙️ Speak Now</button>
+          <div id="s" style="margin-top:8px;font-size:14px;color:#1E293B;font-weight:500;">Click Speak Now and speak clearly...</div>
+        </div>
+        <script>
+        let rec=null, tmr=null;
+        function go(){
+          const b=document.getElementById('b'), s=document.getElementById('s');
+          if(rec){try{rec.stop();}catch(e){}return;}
+          const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+          if(!SR){s.innerText='Use Chrome/Edge';return;}
+          rec=new SR(); rec.lang='en-IN'; rec.continuous=true; rec.interimResults=true;
+          b.style.background='#059669'; b.innerText='🟢 Listening...'; s.innerText='🎙️ Listening...';
+          let parts=[], inter='';
+          rec.onresult=(e)=>{
+            inter='';
+            for(let i=e.resultIndex;i<e.results.length;i++){
+              if(e.results[i].isFinal) parts.push(e.results[i][0].transcript.trim());
+              else inter+=e.results[i][0].transcript;
+            }
+            s.innerText='🗣️ '+(parts.join(' ')+' '+inter).trim();
+            clearTimeout(tmr); tmr=setTimeout(()=>{try{rec.stop();}catch(err){}},2000);
+          };
+          rec.onend=()=>{
+            clearTimeout(tmr); b.style.background='linear-gradient(135deg,#4F46E5,#2563EB)'; b.innerText='🎙️ Speak Now'; rec=null;
+            const txt=(parts.join(' ')+' '+inter).trim();
+            if(txt){
+              s.innerText='🗣️ '+txt;
+              const box=[...window.parent.document.querySelectorAll('input[type="text"]')].pop();
+              if(box){
+                Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(box,txt);
+                box.dispatchEvent(new Event('input',{bubbles:true}));
+                box.dispatchEvent(new Event('change',{bubbles:true}));
+                const btn=[...window.parent.document.querySelectorAll('button')].find(x=>x.innerText.trim()==='Ask');
+                setTimeout(()=>{if(btn)btn.click();},150);
+              }
+            }
+          };
+          rec.start();
+        }
+        </script>""", height=72)
 
-    if user_q.strip():
-        qw = [w for w in re.findall(r'\w+', user_q.lower()) if len(w) > 1]
+    if (ask_btn or user_q.strip()) and user_q.strip():
+        final_q = clean_query(groq_key, user_q) if (groq_key.strip() and q_mode == "🎙️ Voice-to-Text") else user_q
+        qw = [w for w in re.findall(r'\w+', final_q.lower()) if len(w) > 1]
         kw = np.array([sum(1 for w in qw if w in c["text"].lower()) / max(1, len(qw)) for c in chunks])
-        scores = 0.5 * (embs @ load_embedder().encode([user_q], normalize_embeddings=True)[0]) + 0.5 * kw
+        scores = 0.5 * (embs @ load_embedder().encode([final_q], normalize_embeddings=True)[0]) + 0.5 * kw
         top = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
         if scores[top[0]] < 0.15:
             st.warning("**Answer:** I don't know, this isn't in the document.")
         elif not groq_key.strip():
             st.error("Enter Groq API Key in sidebar!")
         else:
-            ans = ask_groq(groq_key, user_q, "\n\n".join(chunks[i]["text"] for i in top))
+            ans = ask_groq(groq_key, final_q, "\n\n".join(chunks[i]["text"] for i in top))
             if "i don't know" in ans.lower():
                 st.warning(f"**Answer:** {ans}")
             else:

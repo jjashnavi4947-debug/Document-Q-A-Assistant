@@ -101,7 +101,7 @@ if learned:
     c1, c2, c3 = st.columns([5, 0.9, 1.2])
     with c1:
         default_val = st.session_state.voice_text if q_mode == "🎙️ Voice-to-Text" else ""
-        user_q = st.text_input("Your Question:", value=default_val, key=f"q_{st.session_state.reset_id}")
+        user_q = st.text_input("Your Question:", value=default_val, key=f"q_{st.session_state.reset_id}_{hash(default_val)}")
     with c2:
         st.write(""); st.write("")
         send_clicked = st.button("⬆️", use_container_width=True)

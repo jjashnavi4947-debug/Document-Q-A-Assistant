@@ -51,7 +51,7 @@ def learn_doc(blobs):
     return (chunks, load_embedder().encode([c["text"] for c in chunks], normalize_embeddings=True)) if chunks else None
 
 def get_models(client):
-    ids = [m.id for m in client.models.list().data if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen"])]
+    ids = [m.id for m in client.models.list().data if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen", "deepseek", "r1"])]
     big = [m for m in ids if "70b" in m.lower() or "versatile" in m.lower()]
     return big + [m for m in ids if m not in big]
 
@@ -65,7 +65,8 @@ def whisper_transcribe(key, audio_bytes, fname):
         prompt="Why use NumPy instead of Python lists? What is LLM? What is Groq? What is RAG? Retrieval-Augmented Generation, Large Language Model, LangChain, Python, NumPy, Pandas, SQL, FAISS, Embeddings, LoRA, Transformers.",
         temperature=0.0
     )
-    return res.text.strip()
+    txt = res.text.strip()
+    return re.sub(r'\bnumbay\b', 'NumPy', txt, flags=re.IGNORECASE)
 
 def ask_groq(key, q, ctx):
     client = Groq(api_key=key.strip())
@@ -73,12 +74,12 @@ def ask_groq(key, q, ctx):
         "You are a precise Document Q&A assistant. Answer ONLY using facts explicitly present in Context.\n"
         "1. NEVER repeat the question or question number (like Q1, Q2) and NEVER use outside general knowledge.\n"
         "2. If Context has code for the asked question: output ONLY the exact ```python ``` code block.\n"
-        "3. If Context explains the concept or comparison (even if phrased differently, e.g. 'NumPy array vs Python list' answers 'why use numpy instead of python lists'): output ONLY 1-2 crisp, direct sentences from Context.\n"
+        "3. If Context explains the concept or comparison (even if phrased differently, e.g. 'NumPy array vs Python list' answers 'why use numpy instead of python lists'): output 1-2 COMPLETE, crisp sentences from Context without cutting off.\n"
         "4. Only if Context has NO mention or explanation of the asked topic at all, output ONLY: I don't know, this isn't in the document."
     )
     for m in get_models(client):
         try:
-            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=220, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
+            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=800, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
             if r.choices[0].message.content.strip():
                 return r.choices[0].message.content.strip()
         except Exception:

@@ -1,6 +1,9 @@
 import streamlit as st
 from pypdf import PdfReader
 from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.decomposition import TruncatedSVD
+from sklearn.preprocessing import normalize
+from sklearn.pipeline import FeatureUnion
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
 import re
@@ -9,7 +12,7 @@ from groq import Groq
 st.set_page_config(page_title="Document Q&A Assistant (RAG)", page_icon="📚", layout="centered")
 
 st.title("📚 Document Q&A Assistant (RAG + Groq LLM)")
-st.write("Upload any PDF/TXT or use the built-in BookNook document, retrieve relevant chunks, and get exact grounded answers.")
+st.write("Upload any PDF/TXT or use the built-in BookNook document, retrieve semantically relevant chunks, and get exact grounded answers.")
 
 DEFAULT_BOOKNOOK_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books, and our mission is to help readers discover books they won't find on the shelves of big chain stores.
 
@@ -25,7 +28,8 @@ NOISE_WORDS = [
     "what", "are", "the", "a", "an", "of", "to", "in", "for", "on", "with",
     "how", "would", "you", "do", "does", "did", "can", "could", "should",
     "between", "and", "or", "it", "its", "this", "that", "there", "their",
-    "from", "by", "at", "as", "be", "been", "being", "have", "has", "had"
+    "from", "by", "at", "as", "be", "been", "being", "have", "has", "had",
+    "give", "explain", "tell", "me", "example", "meaning", "define"
 ]
 
 def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=900, overlap=150):
@@ -67,11 +71,12 @@ def ask_groq_llm(api_key, question, context):
     client = Groq(api_key=api_key.strip())
     active_model = get_active_text_model(client)
     system_prompt = (
-        "You are a precise document Q&A assistant. Answer ONLY the exact question asked using ONLY the provided Context. "
+        "You are an intelligent semantic document Q&A assistant. Understand the user's intent and meaning—even if there are spelling mistakes, typos, UK/US spelling differences, or paraphrased wording.\n"
+        "Answer ONLY using the facts and code present in the provided Context.\n"
         "STRICT OUTPUT FORMAT:\n"
-        "1. If the Context has code for the asked question: give 1 short sentence + ONLY the exact code block in ```python ``` fences. Do NOT add extra examples or unrelated notes.\n"
-        "2. If the Context has NO code (theory/fact question): give ONLY the exact direct answer in 1-2 short sentences. Do NOT invent or append code.\n"
-        "3. If the Context does not directly answer the question, reply ONLY with: I don't know."
+        "1. If the Context contains code for the asked concept: give 1 short sentence + ONLY the exact code block in ```python ``` fences. Do NOT add extra examples.\n"
+        "2. If the Context has NO code (theory/meaning question): give ONLY the exact direct answer in 1-2 short sentences. Do NOT invent code.\n"
+        "3. If the Context does not contain information semantically related to the user's question, reply ONLY with: I don't know."
     )
     completion = client.chat.completions.create(
         model=active_model,
@@ -88,7 +93,7 @@ with st.sidebar:
     st.header("🔑 Groq API Key")
     default_key = st.secrets.get("GROQ_API_KEY", "") if hasattr(st, "secrets") else ""
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", value=default_key, type="password")
-    top_k = st.slider("Top-K Chunks (k)", min_value=1, max_value=4, value=4)
+    top_k = st.slider("Top-K Chunks (k)", min_value=1, max_value=5, value=4)
 
 source_mode = st.radio(
     "Choose Document Source:",
@@ -114,12 +119,27 @@ else:
 
 if all_chunks:
     corpus = [c["text"] for c in all_chunks]
-    vectorizer = TfidfVectorizer(
-        stop_words=NOISE_WORDS,
-        token_pattern=r"[a-zA-Z0-9_]+|==|!=|<=|>=",
-        ngram_range=(1, 2)
-    )
-    doc_vectors = vectorizer.fit_transform(corpus)
+    vectorizer = FeatureUnion([
+        ("words", TfidfVectorizer(
+            stop_words=NOISE_WORDS,
+            token_pattern=r"[a-zA-Z0-9_]+|==|!=|<=|>=",
+            ngram_range=(1, 2),
+            sublinear_tf=True
+        )),
+        ("chars", TfidfVectorizer(
+            analyzer="char_wb",
+            ngram_range=(3, 5),
+            sublinear_tf=True
+        ))
+    ])
+    tfidf_matrix = vectorizer.fit_transform(corpus)
+
+    # Hybrid Semantic (LSA) + Lexical retrieval so typos & paraphrased meanings match
+    use_semantic = tfidf_matrix.shape[0] > 15 and tfidf_matrix.shape[1] > 50
+    if use_semantic:
+        n_comp = min(80, tfidf_matrix.shape[0] - 1, tfidf_matrix.shape[1] - 1)
+        svd = TruncatedSVD(n_components=n_comp, random_state=42)
+        doc_sem = normalize(svd.fit_transform(tfidf_matrix))
 
     sample_q = st.selectbox(
         "Quick Sample Questions:",
@@ -135,20 +155,27 @@ if all_chunks:
     user_q = st.text_input("Enter your question:", value="" if sample_q == "Type my own question..." else sample_q)
 
     if user_q.strip():
-        q_vec = vectorizer.transform([user_q])
-        scores = cosine_similarity(q_vec, doc_vectors).flatten()
+        q_tfidf = vectorizer.transform([user_q])
+        lex_scores = cosine_similarity(q_tfidf, tfidf_matrix).flatten()
+        if use_semantic:
+            q_sem = normalize(svd.transform(q_tfidf))
+            sem_scores = (doc_sem @ q_sem.T).flatten()
+            scores = 0.6 * lex_scores + 0.4 * sem_scores
+        else:
+            scores = lex_scores
+
         k_val = min(top_k, len(all_chunks))
         top_indices = np.argsort(scores)[::-1][:k_val]
         best_score = scores[top_indices[0]]
 
-        if best_score < 0.03:
+        if best_score < 0.04:
             st.warning("**Answer:** I don't know — the answer is not in the provided document context.")
         elif not groq_key.strip():
             st.error("Please enter your Groq API Key (gsk_...) in the left sidebar!")
         else:
             context_text = "\n\n".join(all_chunks[i]["text"] for i in top_indices)
             try:
-                with st.spinner("Generating exact grounded answer..."):
+                with st.spinner("Generating semantic grounded answer..."):
                     ans = ask_groq_llm(groq_key, user_q, context_text)
                 if "i don't know" in ans.lower():
                     st.warning(f"**Answer:**\n\n{ans}")

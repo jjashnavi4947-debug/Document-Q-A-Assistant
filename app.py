@@ -121,9 +121,12 @@ if index_data:
       <button id="micBtn" onclick="startMic()" style="background:linear-gradient(135deg,#4F46E5,#2563EB); color:white; border:none; padding:10px 20px; border-radius:8px; font-weight:600; cursor:pointer; font-size:14px; box-shadow:0 3px 8px rgba(37,99,235,0.3);">
         🎙️ Speak Question
       </button>
-      <span id="status" style="font-size:13px; color:#475569;">Click & speak — catches your words instantly</span>
+      <span id="status" style="font-size:13px; color:#475569;">Click Speak — start talking as soon as button turns GREEN</span>
     </div>
     <script>
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      navigator.mediaDevices.getUserMedia({ audio: true }).then(s => s.getTracks().forEach(t => t.stop())).catch(() => {});
+    }
     function startMic() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) { document.getElementById('status').innerText = 'Use Chrome/Edge for instant mic'; return; }
@@ -133,10 +136,15 @@ if index_data:
       rec.maxAlternatives = 1;
       const btn = document.getElementById('micBtn');
       const st = document.getElementById('status');
-      btn.style.background = 'linear-gradient(135deg,#059669,#10B981)';
-      btn.innerText = '🟢 Listening...';
-      st.innerText = 'Speak clearly now...';
+      btn.style.background = '#D97706';
+      btn.innerText = '⏳ Opening Mic...';
+      st.innerText = 'Wait 0.2s...';
       let finalTxt = '';
+      rec.onaudiostart = () => {
+        btn.style.background = 'linear-gradient(135deg,#059669,#10B981)';
+        btn.innerText = '🟢 SPEAK NOW!';
+        st.innerText = '🎙️ Mic is LIVE — speak from your first word!';
+      };
       rec.onresult = (e) => {
         let interim = '';
         for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -159,13 +167,13 @@ if index_data:
             qBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
           }
         } else {
-          st.innerText = 'Click & speak clearly';
+          st.innerText = 'Click Speak — start talking when button turns GREEN';
         }
       };
       rec.onerror = () => {
         btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
         btn.innerText = '🎙️ Speak Question';
-        st.innerText = 'Click & speak again';
+        st.innerText = 'Click Speak & try again';
       };
       rec.start();
     }

@@ -162,12 +162,15 @@ if learned:
         <script>
         let activeRec = null;
         let stopTimer = null;
-        function setVal(el, val) {
+        function submitVoiceText(el, val) {
+          el.focus();
           const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
           setter.call(el, val);
           el.dispatchEvent(new Event('input', { bubbles: true }));
-          el.dispatchEvent(new Event('change', { bubbles: true }));
-          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          setTimeout(() => {
+            el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+            el.blur();
+          }, 80);
         }
         function oneClickSpeak() {
           const btn = document.getElementById('sBtn');
@@ -202,10 +205,10 @@ if learned:
             activeRec = null;
             const spoken = (finalParts.join(' ') + ' ' + lastInterim).trim();
             if (spoken) {
-              st.innerText = '✅ Converted to text: "' + spoken + '"';
+              st.innerText = '✅ "' + spoken + '"';
               const inputs = window.parent.document.querySelectorAll('input[type="text"]');
               const qBox = inputs[inputs.length - 1];
-              if (qBox) { qBox.focus(); setVal(qBox, spoken); }
+              if (qBox) { submitVoiceText(qBox, spoken); }
             }
           };
           rec.onerror = () => {

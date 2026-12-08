@@ -1,10 +1,9 @@
-import streamlit as st
+3import streamlit as st
 import streamlit.components.v1 as components
 from pypdf import PdfReader
 from sentence_transformers import SentenceTransformer
 import numpy as np
-import re
-import io
+import re, io
 from groq import Groq
 
 st.set_page_config(page_title="Semantic Document Q&A (RAG)", page_icon="🧠", layout="centered")
@@ -18,13 +17,9 @@ def do_reset():
     st.session_state.reset_id += 1
 
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
-
-Standard shipping takes 3 to 5 business days and is free on orders over $30. Orders under $30 have a flat shipping fee of $4.99. International shipping takes 7 to 14 business days.
-
+Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. International shipping takes 7 to 14 business days.
 We accept returns within 30 days of delivery in original condition. Refunds appear within 5 to 7 business days. Digital e-book purchases are non-refundable.
-
-BookNook Plus costs $39 per year and gives free shipping on all orders, early access to pre-orders, and a 10% discount on all print books.
-
+BookNook Plus costs \$39 per year and gives free shipping on all orders, early access to pre-orders, and a 10% discount on all print books.
 Customer support is available Monday through Saturday, 9:00 AM to 6:00 PM at support@booknook.com or 1-800-555-0199."""
 
 def chunk_text(text, src="BookNook_Policy.txt", size=900, overlap=150):
@@ -38,9 +33,8 @@ def chunk_text(text, src="BookNook_Policy.txt", size=900, overlap=150):
             chunks.append({"source": src, "text": b})
         else:
             for s in range(0, len(b), size - overlap):
-                piece = b[s:s + size].strip()
-                if piece:
-                    chunks.append({"source": src, "text": piece})
+                if b[s:s + size].strip():
+                    chunks.append({"source": src, "text": b[s:s + size].strip()})
     return chunks
 
 @st.cache_resource(show_spinner=False)
@@ -48,77 +42,22 @@ def load_embedder():
     return SentenceTransformer("all-MiniLM-L6-v2")
 
 @st.cache_resource(show_spinner=False)
-def learn_document(file_blobs):
+def learn_doc(blobs):
     chunks = []
-    for name, data in file_blobs:
-        if name == "__DEFAULT__":
-            txt = data.decode("utf-8")
-            src = "BookNook_Policy.txt"
-        elif name.lower().endswith(".pdf"):
-            reader = PdfReader(io.BytesIO(data))
-            txt = "\n\n".join(p.extract_text() or "" for p in reader.pages)
-            src = name
-        else:
-            txt = data.decode("utf-8", errors="ignore")
-            src = name
-        chunks.extend(chunk_text(txt, src))
-    if not chunks:
-        return None
-    model = load_embedder()
-    embeddings = model.encode([c["text"] for c in chunks], normalize_embeddings=True)
-    return chunks, embeddings
+    for name, data in blobs:
+        txt = data.decode("utf-8", errors="ignore") if not name.lower().endswith(".pdf") else "\n\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(data)).pages)
+        chunks.extend(chunk_text(txt, "BookNook_Policy.txt" if name == "__DEF__" else name))
+    return (chunks, load_embedder().encode([c["text"] for c in chunks], normalize_embeddings=True)) if chunks else None
 
-@st.cache_resource(show_spinner=False)
-def get_client(api_key):
-    return Groq(api_key=api_key.strip())
-
-def get_models(client):
-    return [
-        m.id for m in client.models.list().data
-        if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen"])
-    ]
-
-def fix_voice_query(api_key, raw_q):
-    client = get_client(api_key)
-    prompt = (
-        "Clean up this query: if the speaker corrected themselves mid-sentence, keep ONLY the final corrected question. "
-        "Fix misheard AI/Python terms (rock/rack/rag/mick -> RAG, yellamma/elm/llm -> LLM, num pie -> NumPy). "
-        "Return ONLY the clean question, nothing else."
-    )
-    for m in get_models(client):
+def ask_groq(key, q, ctx):
+    client = Groq(api_key=key.strip())
+    sys = "Output ONLY the bare direct answer from Context with ZERO filler words. If Context has code: output ONLY the ```python ``` block. If no code: output ONLY ONE crisp sentence. If Context does not directly answer the question, output ONLY: I don't know, this isn't in the document."
+    models = [m.id for m in client.models.list().data if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen"])]
+    for m in models:
         try:
-            res = client.chat.completions.create(
-                model=m,
-                temperature=0.0,
-                max_tokens=50,
-                messages=[{"role": "system", "content": prompt}, {"role": "user", "content": raw_q}]
-            )
-            fixed = (res.choices[0].message.content or "").strip()
-            if fixed:
-                return fixed
-        except Exception:
-            continue
-    return raw_q
-
-def ask_llm(api_key, question, context):
-    client = get_client(api_key)
-    sys_msg = (
-        "Output ONLY the bare, direct answer from Context with ZERO extra or introductory words. "
-        "If Context has code for the question: output ONLY the exact ```python ``` code block. "
-        "If Context has NO code: output ONLY ONE crisp direct sentence. "
-        "If Context does NOT directly answer the specific question, output ONLY: I don't know, this isn't in the document."
-    )
-    for m in get_models(client):
-        try:
-            res = client.chat.completions.create(
-                model=m,
-                temperature=0.0,
-                max_tokens=200,
-                messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
-            )
-            txt = (res.choices[0].message.content or "").strip()
-            if txt:
-                return txt
+            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=200, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
+            if r.choices[0].message.content.strip():
+                return r.choices[0].message.content.strip()
         except Exception:
             continue
     return "I don't know, this isn't in the document."
@@ -126,105 +65,58 @@ def ask_llm(api_key, question, context):
 with st.sidebar:
     st.header("🔑 Groq API Key")
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", type="password")
-    top_k = st.slider("Context Depth (Top-K Chunks)", 3, 10, 6)
+    top_k = st.slider("Top-K Chunks", 3, 10, 6)
 
 mode = st.radio("Document Source:", ["Built-in BookNook Doc", "Upload PDF / TXT"], horizontal=True)
-blobs = (("__DEFAULT__", DEFAULT_DOC.encode("utf-8")),) if mode == "Built-in BookNook Doc" else ()
-if mode == "Upload PDF / TXT":
-    files = st.file_uploader("Upload PDF or TXT", type=["pdf", "txt"], accept_multiple_files=True)
-    if files:
-        blobs = tuple((f.name, f.getvalue()) for f in files)
-
-learned = learn_document(blobs) if blobs else None
+blobs = (("__DEF__", DEFAULT_DOC.encode()),) if mode == "Built-in BookNook Doc" else tuple((f.name, f.getvalue()) for f in (st.file_uploader("Upload PDF or TXT", type=["pdf", "txt"], accept_multiple_files=True) or []))
+learned = learn_doc(blobs) if blobs else None
 
 if learned:
-    chunks, doc_embs = learned
-    embedder = load_embedder()
+    chunks, embs = learned
+    q_mode = st.radio("Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], horizontal=True)
+    c1, c2 = st.columns([5, 1.2])
+    with c1:
+        user_q = st.text_input("Your Question:", key=f"q_{st.session_state.reset_id}")
+    with c2:
+        st.write(""); st.write("")
+        st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
 
-    input_method = st.radio("Choose Question Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], horizontal=True)
-
-    with st.form(key=f"q_form_{st.session_state.reset_id}", clear_on_submit=False):
-        c1, c2, c3 = st.columns([5, 1.1, 1.1])
-        with c1:
-            user_q = st.text_input("Your Question:")
-        with c2:
-            st.write("")
-            st.write("")
-            submitted = st.form_submit_button("Ask", use_container_width=True)
-        with c3:
-            st.write("")
-            st.write("")
-            st.form_submit_button("🔄 Reset", on_click=do_reset, use_container_width=True)
-
-    if input_method == "🎙️ Voice-to-Text":
+    if q_mode == "🎙️ Voice-to-Text":
         components.html("""
-        <div style="display:flex; align-items:center; gap:10px; font-family:sans-serif;">
-          <button id="sBtn" onclick="oneClickSpeak()" style="background:linear-gradient(135deg,#4F46E5,#2563EB); color:white; border:none; padding:9px 18px; border-radius:8px; font-weight:600; cursor:pointer; font-size:13px;">
-            🎙️ Speak Now
-          </button>
-          <span id="vStat" style="font-size:13px; color:#475569;">Click Speak Now and ask in English</span>
+        <div style="display:flex;align-items:center;gap:10px;font-family:sans-serif;">
+          <button id="b" onclick="go()" style="background:#2563EB;color:#fff;border:none;padding:9px 18px;border-radius:8px;font-weight:600;cursor:pointer;">🎙️ Speak Now</button>
+          <span id="s" style="font-size:13px;color:#475569;">Click Speak Now</span>
         </div>
         <script>
-        let activeRec = null;
-        let stopTimer = null;
-        function oneClickSpeak() {
-          const btn = document.getElementById('sBtn');
-          const st = document.getElementById('vStat');
-          if (activeRec) { try { activeRec.stop(); } catch(e) {} return; }
+        function go(){
           const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-          if (!SR) { st.innerText = 'Use Chrome or Edge'; return; }
-          const rec = new SR();
-          activeRec = rec;
-          rec.lang = 'en-IN';
-          rec.continuous = true;
-          rec.interimResults = true;
-          btn.style.background = '#059669';
-          btn.innerText = '🟢 Listening...';
-          st.innerText = 'Speak clearly...';
-          let finalParts = [];
-          let lastInterim = '';
-          rec.onresult = (e) => {
-            lastInterim = '';
-            for (let i = e.resultIndex; i < e.results.length; i++) {
-              if (e.results[i].isFinal) finalParts.push(e.results[i][0].transcript.trim());
-              else lastInterim += e.results[i][0].transcript;
-            }
-            st.innerText = '🗣️ ' + (finalParts.join(' ') + ' ' + lastInterim).trim();
-            clearTimeout(stopTimer);
-            stopTimer = setTimeout(() => { try { rec.stop(); } catch(err) {} }, 1500);
+          if(!SR){document.getElementById('s').innerText='Use Chrome/Edge';return;}
+          const r = new SR(); r.lang='en-US'; r.interimResults=false;
+          document.getElementById('b').innerText='🟢 Listening...';
+          r.onresult=(e)=>{
+            const t=e.results[0][0].transcript.trim();
+            document.getElementById('s').innerText='✅ "'+t+'"';
+            const box=[...window.parent.document.querySelectorAll('input[type="text"]')].pop();
+            if(box){Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(box,t);box.dispatchEvent(new Event('input',{bubbles:true}));box.focus();box.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',keyCode:13,bubbles:true}));box.blur();}
           };
-          rec.onend = () => {
-            clearTimeout(stopTimer);
-            btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
-            btn.innerText = '🎙️ Speak Now';
-            activeRec = null;
-            const spoken = (finalParts.join(' ') + ' ' + lastInterim).trim();
-            if (spoken) {
-              st.innerText = '✅ "' + spoken + '"';
-              const inputs = window.parent.document.querySelectorAll('input[type="text"]');
-              const qBox = inputs[inputs.length - 1];
-              if (qBox) {
-                const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-                setter.call(qBox, spoken);
-                qBox.dispatchEvent(new Event('input', { bubbles: true }));
-                const askBtn = Array.from(window.parent.document.querySelectorAll('button')).find(b => b.innerText.trim() === 'Ask');
-                setTimeout(() => { if (askBtn) askBtn.click(); }, 150);
-              }
-            }
-          };
-          rec.onerror = () => {
-            clearTimeout(stopTimer);
-            btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
-            btn.innerText = '🎙️ Speak Now';
-            activeRec = null;
-          };
-          rec.start();
+          r.onend=()=>{document.getElementById('b').innerText='🎙️ Speak Now';};
+          r.start();
         }
-        </script>
-        """, height=46)
+        </script>""", height=44)
 
-    if submitted and user_q.strip():
-        clean_q = fix_voice_query(groq_key, user_q) if (groq_key.strip() and input_method == "🎙️ Voice-to-Text") else user_q
-        q_emb = embedder.encode([clean_q], normalize_embeddings=True)[0]
-        sem_scores = doc_embs @ q_emb
-        q_words = [w for w in re.findall(r'\w+', clean_q.lower()) if len(w) > 1]
+    if user_q.strip():
+        qw = [w for w in re.findall(r'\w+', user_q.lower()) if len(w) > 1]
+        kw = np.array([sum(1 for w in qw if w in c["text"].lower()) / max(1, len(qw)) for c in chunks])
+        scores = 0.5 * (embs @ load_embedder().encode([user_q], normalize_embeddings=True)[0]) + 0.5 * kw
+        top = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
+        if scores[top[0]] < 0.15:
+            st.warning("**Answer:** I don't know, this isn't in the document.")
+        elif not groq_key.strip():
+            st.error("Enter Groq API Key in sidebar!")
+        else:
+            ans = ask_groq(groq_key, user_q, "\n\n".join(chunks[i]["text"] for i in top))
+            st.warning(f"**Answer:** {ans}") if "i don't know" in ans.lower() else st.success(f"**Answer:**\n\n{ans}")
+        st.subheader("🔍 Top Matched Sections")
+        for r, i in enumerate(top[:4], 1):
+            st.markdown(f"**Rank {r}** — {chunks[i]['source']} (`{scores[i]:.2f}`)")
+            st.caption(chunks[i]["text"])

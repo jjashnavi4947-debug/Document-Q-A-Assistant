@@ -83,17 +83,19 @@ def ask_llm(api_key, question, context):
     )
     avail = [
         m.id for m in client.models.list().data
-        if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai"])
+        if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai", "qwen"])
     ]
     for m in avail:
         try:
             res = client.chat.completions.create(
                 model=m,
                 temperature=0.0,
-                max_tokens=280,
+                max_tokens=300,
                 messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
             )
-            return res.choices[0].message.content.strip()
+            txt = (res.choices[0].message.content or "").strip()
+            if txt:
+                return txt
         except Exception:
             continue
     return "I don't know."

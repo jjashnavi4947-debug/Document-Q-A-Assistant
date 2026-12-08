@@ -3,6 +3,7 @@ from pypdf import PdfReader
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
+import re
 from groq import Groq
 
 st.set_page_config(page_title="Document Q&A Assistant (RAG)", page_icon="📚", layout="centered")
@@ -20,28 +21,22 @@ BookNook Plus is our paid membership program, priced at \$39 per year. Members g
 
 Our customer support team is available Monday through Saturday, 9:00 AM to 6:00 PM. You can reach us by email at support@booknook.com, through live chat on our website, or by phone at 1-800-555-0199."""
 
-def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=1000, overlap=150):
-    paragraphs = [p.strip() for p in text.strip().split("\n\n") if p.strip()]
+def chunk_text(text, source_name="BookNook_Policy.txt", chunk_size=900, overlap=150):
+    blocks = re.split(r'(?=\nQ\d+\.|\nTask \d+:)', text.strip())
     chunks = []
-    current = ""
-    for p in paragraphs:
-        if len(current) + len(p) + 2 <= chunk_size:
-            current = f"{current}\n\n{p}".strip()
+    for b in blocks:
+        b = b.strip()
+        if not b:
+            continue
+        if len(b) <= chunk_size:
+            chunks.append({"source": source_name, "text": b})
         else:
-            if current:
-                chunks.append({"source": source_name, "text": current})
-            if len(p) <= chunk_size:
-                current = p
-            else:
-                start = 0
-                while start < len(p):
-                    piece = p[start:start + chunk_size].strip()
-                    if piece:
-                        chunks.append({"source": source_name, "text": piece})
-                    start += max(1, chunk_size - overlap)
-                current = ""
-    if current:
-        chunks.append({"source": source_name, "text": current})
+            start = 0
+            while start < len(b):
+                piece = b[start:start + chunk_size].strip()
+                if piece:
+                    chunks.append({"source": source_name, "text": piece})
+                start += max(1, chunk_size - overlap)
     return chunks
 
 def get_active_text_model(client):
@@ -65,18 +60,16 @@ def ask_groq_llm(api_key, question, context):
     client = Groq(api_key=api_key.strip())
     active_model = get_active_text_model(client)
     system_prompt = (
-        "You are a strict, thorough document Q&A assistant. Answer the user's question completely "
-        "using ONLY the information and code present in the provided Context. "
-        "MANDATORY RULE: Whenever the Context contains ANY Python/SQL code, function, formula, or code example "
-        "related to the user's question, you MUST reproduce the ENTIRE code block verbatim inside ```python ``` fences "
-        "along with the explanation from the Context. Never omit or summarize code. "
-        "Do NOT guess or use outside knowledge. "
-        "If the Context does not contain the answer to the user's question, reply ONLY with: I don't know."
+        "You are a precise document Q&A assistant. Answer ONLY the exact question asked using ONLY the provided Context. "
+        "STRICT OUTPUT FORMAT:\n"
+        "1. If the Context has code for the asked question: give 1 short sentence + ONLY the exact code block in ```python ``` fences. Do NOT add extra examples or unrelated notes.\n"
+        "2. If the Context has NO code (theory/fact question): give ONLY the exact direct answer in 1-2 short sentences. Do NOT invent or append code.\n"
+        "3. If the Context does not directly answer the question, reply ONLY with: I don't know."
     )
     completion = client.chat.completions.create(
         model=active_model,
         temperature=0.0,
-        max_tokens=500,
+        max_tokens=350,
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}
@@ -88,7 +81,7 @@ with st.sidebar:
     st.header("🔑 Groq API Key")
     default_key = st.secrets.get("GROQ_API_KEY", "") if hasattr(st, "secrets") else ""
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", value=default_key, type="password")
-    top_k = st.slider("Top-K Chunks (k)", min_value=1, max_value=4, value=4)
+    top_k = st.slider("Top-K Chunks (k)", min_value=1, max_value=4, value=3)
 
 source_mode = st.radio(
     "Choose Document Source:",

@@ -1,8 +1,7 @@
 import streamlit as st
+import streamlit.components.v1 as components
 from pypdf import PdfReader
 from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.decomposition import TruncatedSVD
-from sklearn.preprocessing import normalize
 from sklearn.pipeline import FeatureUnion
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
@@ -10,15 +9,15 @@ import re
 import io
 from groq import Groq
 
-st.set_page_config(page_title="Voice & Text Document Q&A (RAG)", page_icon="🎙️", layout="centered")
-st.title("🎙️ Voice & Text Document Q&A Assistant (RAG)")
+st.set_page_config(page_title="Document Q&A Assistant (RAG)", page_icon="📚", layout="centered")
+st.title("📚 Document Q&A Assistant (RAG)")
 st.write("Upload any PDF/TXT or use the built-in BookNook document—type OR speak your question.")
 
-if "mic_key" not in st.session_state:
-    st.session_state.mic_key = 0
+if "reset_id" not in st.session_state:
+    st.session_state.reset_id = 0
 
-def reset_mic():
-    st.session_state.mic_key += 1
+def do_reset():
+    st.session_state.reset_id += 1
 
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 
@@ -74,54 +73,26 @@ def build_index(file_blobs):
         ("c", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), sublinear_tf=True))
     ])
     mat = vec.fit_transform([c["text"] for c in chunks])
-    use_sem = mat.shape[0] > 15 and mat.shape[1] > 50
-    svd, doc_sem = None, None
-    if use_sem:
-        svd = TruncatedSVD(n_components=min(60, mat.shape[0] - 1, mat.shape[1] - 1), random_state=42)
-        doc_sem = normalize(svd.fit_transform(mat))
-    return chunks, vec, mat, use_sem, svd, doc_sem
+    return chunks, vec, mat
 
 @st.cache_resource(show_spinner=False)
-def get_groq_client(api_key):
+def get_client(api_key):
     return Groq(api_key=api_key.strip())
 
-@st.cache_data(show_spinner=False)
-def transcribe_voice(api_key, audio_bytes, audio_name):
-    client = get_groq_client(api_key)
-    res = client.audio.transcriptions.create(
-        file=(audio_name, audio_bytes),
-        model="whisper-large-v3-turbo",
-        language="en",
-        prompt="AI Engineering, RAG, Retrieval-Augmented Generation, LLM, Python, NumPy, Pandas, SQL, FAISS, Embeddings, Vectorization, LoRA, Transformers, MobileNetV2.",
-        temperature=0.0
-    )
-    return res.text.strip()
-
 def ask_llm(api_key, question, context):
-    client = get_groq_client(api_key)
+    client = get_client(api_key)
     sys_msg = (
-        "You are a fast, exact document Q&A assistant. Understand user intent even with typos. "
-        "Answer ONLY from Context. If Context has code for the question, give 1 short sentence + ONLY the exact ```python ``` code block. "
-        "If Context has no code, give ONLY 1-2 short direct sentences. If unrelated, reply ONLY: I don't know."
+        "You are a strict document Q&A assistant. Answer ONLY the exact question asked using ONLY the provided Context. "
+        "1. If Context has code for the question: give 1 short sentence + ONLY the exact ```python ``` code block. "
+        "2. If Context has NO code: give ONLY the exact direct answer in 1-2 short sentences. "
+        "3. If Context does not answer the question, reply ONLY: I don't know."
     )
-    for model_name in ["llama-3.1-8b-instant", "llama3-8b-8192", "gemma2-9b-it"]:
+    for m in ["llama-3.1-8b-instant", "llama-3.3-70b-versatile", "gemma2-9b-it"]:
         try:
             res = client.chat.completions.create(
-                model=model_name,
+                model=m,
                 temperature=0.0,
-                max_tokens=300,
-                messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
-            )
-            return res.choices[0].message.content.strip()
-        except Exception:
-            continue
-    avail = [m.id for m in client.models.list().data if not any(x in m.id.lower() for x in ["whisper", "guard", "vision", "tts", "playai"])]
-    for model_name in avail:
-        try:
-            res = client.chat.completions.create(
-                model=model_name,
-                temperature=0.0,
-                max_tokens=300,
+                max_tokens=280,
                 messages=[{"role": "system", "content": sys_msg}, {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
             )
             return res.choices[0].message.content.strip()
@@ -144,28 +115,52 @@ if mode == "Upload PDF / TXT":
 index_data = build_index(blobs) if blobs else None
 
 if index_data:
-    chunks, vec, mat, use_sem, svd, doc_sem = index_data
-    ask_mode = st.radio("Ask via:", ["⌨️ Type", "🎙️ Voice"], horizontal=True)
-    user_q = ""
-    if ask_mode == "⌨️ Type":
-        user_q = st.text_input("Enter your question:")
-    else:
-        col1, col2 = st.columns([4, 1])
-        with col1:
-            audio = st.audio_input("Click mic & speak:", key=f"mic_{st.session_state.mic_key}")
-        with col2:
-            st.write("")
-            st.write("")
-            st.button("🔄 Next Question", on_click=reset_mic)
-        if audio and groq_key.strip():
-            spoken = transcribe_voice(groq_key, audio.getvalue(), audio.name)
-            user_q = st.text_input("🗣️ Transcribed (edit if needed):", value=spoken, key=f"q_{st.session_state.mic_key}")
+    chunks, vec, mat = index_data
+
+    components.html("""
+    <div style="font-family:sans-serif; display:flex; align-items:center; gap:10px;">
+      <button onclick="startMic()" style="background:#ff4b4b; color:white; border:none; padding:8px 16px; border-radius:8px; font-weight:600; cursor:pointer; font-size:14px;">
+        🎙️ Speak Question
+      </button>
+      <span id="status" style="font-size:13px; color:#555;">Click & speak — auto-submits instantly</span>
+    </div>
+    <script>
+    function startMic() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) { document.getElementById('status').innerText = 'Use Chrome/Edge for instant mic'; return; }
+      const rec = new SR();
+      rec.lang = 'en-IN';
+      rec.interimResults = false;
+      document.getElementById('status').innerText = '🔴 Listening...';
+      rec.onresult = (e) => {
+        const text = e.results[0][0].transcript;
+        document.getElementById('status').innerText = '✅ Heard: "' + text + '"';
+        const inputs = window.parent.document.querySelectorAll('input[type="text"]');
+        const qBox = inputs[inputs.length - 1];
+        if (qBox) {
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+          setter.call(qBox, text);
+          qBox.dispatchEvent(new Event('input', { bubbles: true }));
+          qBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        }
+      };
+      rec.onerror = () => { document.getElementById('status').innerText = '⚠️ Try speaking again'; };
+      rec.start();
+    }
+    </script>
+    """, height=46)
+
+    c1, c2 = st.columns([5, 1])
+    with c1:
+        user_q = st.text_input("Enter or speak your question:", key=f"q_input_{st.session_state.reset_id}")
+    with c2:
+        st.write("")
+        st.write("")
+        st.button("🔄 Reset", on_click=do_reset)
 
     if user_q.strip():
         qv = vec.transform([user_q])
         scores = cosine_similarity(qv, mat).flatten()
-        if use_sem:
-            scores = 0.6 * scores + 0.4 * (doc_sem @ normalize(svd.transform(qv)).T).flatten()
         top_idx = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
 
         if scores[top_idx[0]] < 0.04:
@@ -175,7 +170,10 @@ if index_data:
         else:
             ctx = "\n\n".join(chunks[i]["text"] for i in top_idx)
             ans = ask_llm(groq_key, user_q, ctx)
-            st.success(f"**Answer:**\n\n{ans}")
+            if "i don't know" in ans.lower():
+                st.warning(f"**Answer:** {ans}")
+            else:
+                st.success(f"**Answer:**\n\n{ans}")
 
         st.subheader("🔍 Retrieved Source Chunks")
         for r, i in enumerate(top_idx, 1):

@@ -76,7 +76,7 @@ with st.sidebar:
     st.header("🔑 Groq API Key")
     default_key = st.secrets.get("GROQ_API_KEY", "") if hasattr(st, "secrets") else ""
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", value=default_key, type="password")
-    top_k = st.slider("Top-K Chunks (k)", min_value=1, max_value=4, value=3)
+    top_k = st.slider("Top-K Chunks (k)", min_value=1, max_value=4, value=4)
 
 source_mode = st.radio(
     "Choose Document Source:",
@@ -102,7 +102,7 @@ else:
 
 if all_chunks:
     corpus = [c["text"] for c in all_chunks]
-    vectorizer = TfidfVectorizer(stop_words="english")
+    vectorizer = TfidfVectorizer(stop_words=None, token_pattern=r"\S+", ngram_range=(1, 2))
     doc_vectors = vectorizer.fit_transform(corpus)
 
     sample_q = st.selectbox(
@@ -125,7 +125,7 @@ if all_chunks:
         top_indices = np.argsort(scores)[::-1][:k_val]
         best_score = scores[top_indices[0]]
 
-        if best_score < 0.05:
+        if best_score < 0.03:
             st.warning("**Answer:** I don't know — the answer is not in the provided document context.")
         elif not groq_key.strip():
             st.error("Please enter your Groq API Key (gsk_...) in the left sidebar!")

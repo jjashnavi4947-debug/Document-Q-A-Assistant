@@ -56,7 +56,7 @@ def get_models(client):
 
 def clean_query(key, q):
     client = Groq(api_key=key.strip())
-    sys = "Fix misheard words in this voice query (wild lose/by using -> why use, rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag) and remove trailing noise words like 'whoa'. Return ONLY the clean question."
+    sys = "Fix misheard words in this voice query (wild lose/by using -> why use, rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag) and remove trailing noise words. Return ONLY the clean question."
     for m in get_models(client):
         try:
             r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=45, messages=[{"role": "system", "content": sys}, {"role": "user", "content": q}])
@@ -129,19 +129,20 @@ if learned:
           if(!SR){s.innerText='Use Chrome/Edge';return;}
           rec=new SR(); rec.lang='en-US'; rec.continuous=true; rec.interimResults=true;
           b.style.background='#059669'; b.innerText='🟢 Listening...'; s.innerText='🎙️ Listening...';
-          let parts=[], inter='';
+          let finalized='', inter='';
           rec.onresult=(e)=>{
             inter='';
             for(let i=e.resultIndex;i<e.results.length;i++){
-              if(e.results[i].isFinal) parts.push(e.results[i][0].transcript.trim());
-              else inter+=e.results[i][0].transcript;
+              const t=e.results[i][0].transcript;
+              if(e.results[i].isFinal) finalized += ' ' + t.trim();
+              else inter += t;
             }
-            s.innerText='🗣️ '+(parts.join(' ')+' '+inter).trim();
-            clearTimeout(tmr); tmr=setTimeout(()=>{try{rec.stop();}catch(err){}},2000);
+            s.innerText='🗣️ '+(finalized+' '+inter).trim();
+            clearTimeout(tmr); tmr=setTimeout(()=>{try{rec.stop();}catch(err){}},2500);
           };
           rec.onend=()=>{
             clearTimeout(tmr); b.style.background='linear-gradient(135deg,#4F46E5,#2563EB)'; b.innerText='🎙️ Speak Now'; rec=null;
-            const txt=(parts.join(' ')+' '+inter).trim();
+            const txt=(finalized+' '+inter).trim();
             if(txt){
               s.innerText='✅ '+txt;
               const box=[...window.parent.document.querySelectorAll('input[type="text"]')].pop();

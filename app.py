@@ -1,5 +1,4 @@
 import streamlit as st
-import streamlit.components.v1 as components
 from pypdf import PdfReader
 from sentence_transformers import SentenceTransformer
 import numpy as np
@@ -9,7 +8,7 @@ from groq import Groq
 
 st.set_page_config(page_title="Semantic Document Q&A (RAG)", page_icon="🧠", layout="centered")
 st.title("🧠 Semantic Document Q&A Assistant (RAG)")
-st.write("Understands the real meaning of your question—click Speak or type for instant grounded answers.")
+st.write("Understands the real meaning of your question—even with different words or typos.")
 
 if "reset_id" not in st.session_state:
     st.session_state.reset_id = 0
@@ -75,7 +74,7 @@ def ask_llm(api_key, question, context):
     client = get_client(api_key)
     sys_msg = (
         "You are an intelligent semantic document Q&A assistant. Understand the true meaning and intent of the user's question, "
-        "even if they use different words, synonyms, or minor speech-to-text typos.\n"
+        "even if they use different words, synonyms, or minor typos.\n"
         "Answer ONLY using the related facts and code in the provided Context.\n"
         "1. If Context has code for the asked concept: give 1 short sentence + ONLY the exact ```python ``` code block.\n"
         "2. If Context has NO code: give ONLY the exact direct answer in 1-2 short sentences.\n"
@@ -116,73 +115,9 @@ if index_data:
     chunks, doc_embs = index_data
     embedder = load_embedder()
 
-    components.html("""
-    <div style="font-family:sans-serif; display:flex; align-items:center; gap:12px;">
-      <button id="micBtn" onclick="startMic()" style="background:linear-gradient(135deg,#4F46E5,#2563EB); color:white; border:none; padding:10px 20px; border-radius:8px; font-weight:600; cursor:pointer; font-size:14px; box-shadow:0 3px 8px rgba(37,99,235,0.3);">
-        🎙️ Speak Question
-      </button>
-      <span id="status" style="font-size:13px; color:#475569;">Click Speak → wait for GREEN → speak</span>
-    </div>
-    <script>
-    function setReactInput(el, val) {
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-      setter.call(el, val);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-    }
-    function startMic() {
-      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SR) { document.getElementById('status').innerText = 'Use Chrome/Edge for instant mic'; return; }
-      const rec = new SR();
-      rec.lang = 'en-IN';
-      rec.interimResults = true;
-      const btn = document.getElementById('micBtn');
-      const st = document.getElementById('status');
-      let finalTxt = '';
-      rec.onaudiostart = () => {
-        btn.style.background = 'linear-gradient(135deg,#059669,#10B981)';
-        btn.innerText = '🟢 SPEAK NOW';
-        st.innerText = 'Listening...';
-      };
-      rec.onresult = (e) => {
-        let interim = '';
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          if (e.results[i].isFinal) finalTxt += e.results[i][0].transcript;
-          else interim += e.results[i][0].transcript;
-        }
-        st.innerText = '🗣️ ' + (finalTxt || interim);
-      };
-      rec.onend = () => {
-        btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
-        btn.innerText = '🎙️ Speak Question';
-        if (finalTxt.trim()) {
-          const clean = finalTxt.trim();
-          st.innerText = '✅ Heard: "' + clean + '"';
-          const inputs = window.parent.document.querySelectorAll('input[type="text"]');
-          const qBox = inputs[inputs.length - 1];
-          if (qBox) {
-            qBox.focus();
-            setReactInput(qBox, clean);
-            setTimeout(() => { setReactInput(qBox, clean); }, 100);
-          }
-        } else {
-          st.innerText = 'Click Speak & try again';
-        }
-      };
-      rec.onerror = () => {
-        btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
-        btn.innerText = '🎙️ Speak Question';
-        st.innerText = 'Click Speak & try again';
-      };
-      rec.start();
-    }
-    </script>
-    """, height=50)
-
     c1, c2 = st.columns([5, 1])
     with c1:
-        user_q = st.text_input("Enter or speak your question:", key=f"q_input_{st.session_state.reset_id}")
+        user_q = st.text_input("Enter your question (or press Win + H on Windows to dictate):", key=f"q_input_{st.session_state.reset_id}")
     with c2:
         st.write("")
         st.write("")

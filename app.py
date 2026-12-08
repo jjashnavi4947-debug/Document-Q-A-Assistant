@@ -16,6 +16,7 @@ if "reset_id" not in st.session_state:
 
 def do_reset():
     st.session_state.reset_id += 1
+    st.query_params.clear()
 
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 
@@ -141,11 +142,13 @@ if learned:
     chunks, doc_embs = learned
     embedder = load_embedder()
 
-    input_method = st.radio("Choose Question Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], horizontal=True)
+    voice_q = st.query_params.get("vq", "")
+    default_mode_idx = 1 if voice_q else 0
+    input_method = st.radio("Choose Question Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], index=default_mode_idx, horizontal=True)
 
     c1, c2 = st.columns([5, 1.2])
     with c1:
-        user_q = st.text_input("Your Question:", key=f"q_input_{st.session_state.reset_id}")
+        user_q = st.text_input("Your Question:", value=voice_q, key=f"q_input_{st.session_state.reset_id}")
     with c2:
         st.write("")
         st.write("")
@@ -162,16 +165,6 @@ if learned:
         <script>
         let activeRec = null;
         let stopTimer = null;
-        function submitVoiceText(el, val) {
-          el.focus();
-          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-          setter.call(el, val);
-          el.dispatchEvent(new Event('input', { bubbles: true }));
-          setTimeout(() => {
-            el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-            el.blur();
-          }, 80);
-        }
         function oneClickSpeak() {
           const btn = document.getElementById('sBtn');
           const st = document.getElementById('vStat');
@@ -206,9 +199,9 @@ if learned:
             const spoken = (finalParts.join(' ') + ' ' + lastInterim).trim();
             if (spoken) {
               st.innerText = '✅ "' + spoken + '"';
-              const inputs = window.parent.document.querySelectorAll('input[type="text"]');
-              const qBox = inputs[inputs.length - 1];
-              if (qBox) { submitVoiceText(qBox, spoken); }
+              const url = new URL(window.parent.location.href);
+              url.searchParams.set('vq', spoken);
+              window.parent.location.href = url.toString();
             }
           };
           rec.onerror = () => {
@@ -232,3 +225,11 @@ if learned:
             for c in chunks
         ])
         scores = 0.5 * sem_scores + 0.5 * kw_scores
+        top_idx = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
+
+        if scores[top_idx[0]] < 0.15:
+            st.warning("**Answer:** I don't know, this isn't in the document.")
+        elif not groq_key.strip():
+            st.error("Enter Groq API Key in sidebar!")
+        else:
+            ctx = "\n\n".join(chunks[i]["text"] for i in top_idx)

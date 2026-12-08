@@ -75,7 +75,7 @@ def ask_llm(api_key, question, context):
     client = get_client(api_key)
     sys_msg = (
         "You are an intelligent semantic document Q&A assistant. Understand the true meaning and intent of the user's question, "
-        "even if they use different words, synonyms, or minor speech-to-text typos (for example, 'rag' or 'rack' or 'rock' in an AI context means RAG / Retrieval-Augmented Generation).\n"
+        "even if they use different words, synonyms, or minor speech-to-text typos.\n"
         "Answer ONLY using the related facts and code in the provided Context.\n"
         "1. If Context has code for the asked concept: give 1 short sentence + ONLY the exact ```python ``` code block.\n"
         "2. If Context has NO code: give ONLY the exact direct answer in 1-2 short sentences.\n"
@@ -124,6 +124,12 @@ if index_data:
       <span id="status" style="font-size:13px; color:#475569;">Click Speak → wait for GREEN → speak, then click ➡️</span>
     </div>
     <script>
+    function setReactInput(el, val) {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(el, val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     function startMic() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) { document.getElementById('status').innerText = 'Use Chrome/Edge for instant mic'; return; }
@@ -150,13 +156,14 @@ if index_data:
         btn.style.background = 'linear-gradient(135deg,#4F46E5,#2563EB)';
         btn.innerText = '🎙️ Speak Question';
         if (finalTxt.trim()) {
-          st.innerText = '✅ "' + finalTxt.trim() + '" — Now click ➡️';
+          const clean = finalTxt.trim();
+          st.innerText = '✅ "' + clean + '" — Now click ➡️';
           const inputs = window.parent.document.querySelectorAll('input[type="text"]');
           const qBox = inputs[inputs.length - 1];
           if (qBox) {
-            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-            setter.call(qBox, finalTxt.trim());
-            qBox.dispatchEvent(new Event('input', { bubbles: true }));
+            qBox.focus();
+            setReactInput(qBox, clean);
+            setTimeout(() => { setReactInput(qBox, clean); }, 100);
           }
         } else {
           st.innerText = 'Click Speak & try again';

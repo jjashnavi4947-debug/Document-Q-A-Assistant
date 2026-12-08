@@ -1,9 +1,8 @@
 import streamlit as st
-import streamlit.components.v1 as components
 from pypdf import PdfReader
 from sentence_transformers import SentenceTransformer
 import numpy as np
-import re, io, base64
+import re, io
 from groq import Groq
 
 st.set_page_config(page_title="Semantic Document Q&A (RAG)", page_icon="🧠", layout="centered")
@@ -57,14 +56,13 @@ def get_models(client):
     return big + [m for m in ids if m not in big]
 
 @st.cache_data(show_spinner=False)
-def whisper_from_b64(key, b64_audio):
+def whisper_transcribe(key, audio_bytes, fname):
     client = Groq(api_key=key.strip())
-    raw = base64.b64decode(b64_audio)
     res = client.audio.transcriptions.create(
-        file=("speech.webm", raw),
+        file=(fname, audio_bytes),
         model="whisper-large-v3-turbo",
         language="en",
-        prompt="What is LLM? What is Groq? What is RAG? Why use NumPy instead of Python lists? Retrieval-Augmented Generation, Large Language Model, LangChain, Python, NumPy, Pandas, SQL, FAISS, Embeddings, LoRA, Transformers.",
+        prompt="Why use NumPy instead of Python lists? What is LLM? What is Groq? What is RAG? Retrieval-Augmented Generation, Large Language Model, LangChain, Python, NumPy, Pandas, SQL, FAISS, Embeddings, LoRA, Transformers.",
         temperature=0.0
     )
     return res.text.strip()
@@ -73,7 +71,6 @@ def ask_groq(key, q, ctx):
     client = Groq(api_key=key.strip())
     sys = (
         "You are a precise Document Q&A assistant. Answer ONLY using facts explicitly present in Context.\n"
-        "STRICT RULES:\n"
         "1. NEVER repeat the question or question number (like Q1, Q2) and NEVER use outside general knowledge.\n"
         "2. If Context has code for the asked question: output ONLY the exact ```python ``` code block.\n"
         "3. If Context explains the concept or comparison (even if phrased differently, e.g. 'NumPy array vs Python list' answers 'why use numpy instead of python lists'): output ONLY 1-2 crisp, direct sentences from Context.\n"
@@ -101,9 +98,18 @@ if learned:
     chunks, embs = learned
     q_mode = st.radio("Choose Question Mode:", ["⌨️ Type Question", "🎙️ Voice-to-Text"], horizontal=True)
 
+    spoken_val = ""
+    if q_mode == "🎙️ Voice-to-Text":
+        audio = st.audio_input("🎙️ Click mic → wait for 00:01 → speak full question → click stop:", key=f"mic_{st.session_state.reset_id}")
+        if audio:
+            if not groq_key.strip():
+                st.error("Enter Groq API Key in sidebar first!")
+            else:
+                spoken_val = whisper_transcribe(groq_key, audio.getvalue(), audio.name)
+
     c1, c2, c3 = st.columns([4.8, 1.3, 1.2])
     with c1:
-        user_q = st.text_input("Your Question:", key=f"q_{st.session_state.reset_id}")
+        user_q = st.text_input("Your Question:", value=spoken_val, key=f"q_{st.session_state.reset_id}_{hash(spoken_val)}")
     with c2:
         st.write(""); st.write("")
         search_btn = st.button("🔍 Search", use_container_width=True)
@@ -111,69 +117,20 @@ if learned:
         st.write(""); st.write("")
         st.button("🔄 Reset", on_click=do_reset, use_container_width=True)
 
-    b64_box = ""
-    if q_mode == "🎙️ Voice-to-Text":
-        b64_box = st.text_input("audio_b64", key=f"b64_{st.session_state.reset_id}", label_visibility="collapsed")
-        st.markdown("""<style>div[data-testid="stTextInput"]:has(input[aria-label="audio_b64"]){display:none;}</style>""", unsafe_allow_html=True)
-        components.html("""
-        <div style="font-family:sans-serif;">
-          <button id="b" onclick="toggleMic()" style="background:linear-gradient(135deg,#4F46E5,#2563EB);color:#fff;border:none;padding:9px 20px;border-radius:8px;font-weight:600;cursor:pointer;font-size:13px;">🎙️ Speak</button>
-          <div id="s" style="margin-top:8px;font-size:14px;color:#1E293B;font-weight:500;">Click Speak → speak clearly → click Speak again (or wait 2.5s)</div>
-        </div>
-        <script>
-        let mr=null, sr=null, chunks=[], tmr=null, liveTxt='';
-        function setReact(el, val){
-          const last = el.value; el.value = val;
-          const ev = new Event('input', {bubbles:true});
-          if(el._valueTracker) el._valueTracker.setValue(last);
-          el.dispatchEvent(ev);
-        }
-        async function toggleMic(){
-          const b=document.getElementById('b'), s=document.getElementById('s');
-          if(mr && mr.state==='recording'){ mr.stop(); if(sr) try{sr.stop();}catch(e){} return; }
-          const stream = await navigator.mediaDevices.getUserMedia({audio:true});
-          chunks=[]; liveTxt='';
-          mr = new MediaRecorder(stream);
-          mr.ondataavailable = e => { if(e.data.size>0) chunks.push(e.data); };
-          mr.onstop = () => {
-            clearTimeout(tmr);
-            stream.getTracks().forEach(t=>t.stop());
-            b.style.background='linear-gradient(135deg,#4F46E5,#2563EB)'; b.innerText='🎙️ Speak';
-            const blob = new Blob(chunks, {type:'audio/webm'});
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const b64 = reader.result.split(',')[1];
-              const hidden = window.parent.document.querySelector('input[aria-label="audio_b64"]');
-              if(hidden) setReact(hidden, b64);
-            };
-            reader.readAsDataURL(blob);
-          };
-          const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-          if(SR){
-            sr = new SR(); sr.lang='en-US'; sr.continuous=true; sr.interimResults=true;
-            sr.onresult = e => {
-              let t=''; for(let i=0;i<e.results.length;i++) t += e.results[i][0].transcript + ' ';
-              liveTxt = t.trim(); s.innerText = '🗣️ ' + liveTxt;
-              clearTimeout(tmr); tmr = setTimeout(()=>{ if(mr && mr.state==='recording'){ mr.stop(); try{sr.stop();}catch(err){} } }, 2500);
-            };
-          }
-          mr.start();
-          if(sr) try{sr.start();}catch(e){}
-          b.style.background='#059669'; b.innerText='🟢 Listening...'; s.innerText='🎙️ Listening...';
-        }
-        </script>""", height=72)
-
-    if b64_box.strip() and q_mode == "🎙️ Voice-to-Text":
-        if not groq_key.strip():
-            st.error("Enter Groq API Key in sidebar first!")
-        else:
-            exact_spoken = whisper_from_b64(groq_key, b64_box.strip())
-            st.info(f"🗣️ **Heard:** `{exact_spoken}`")
-            user_q = exact_spoken
-
     if (search_btn or user_q.strip()) and user_q.strip():
         qw = [w.rstrip('s') for w in re.findall(r'\w+', user_q.lower()) if len(w) > 1 and w not in STOP]
         if not qw:
             qw = [w for w in re.findall(r'\w+', user_q.lower()) if len(w) > 1]
         kw = np.array([sum(1 for w in qw if re.search(rf'\b{re.escape(w)}s?\b', c["text"].lower())) / max(1, len(qw)) for c in chunks])
         scores = 0.5 * (embs @ load_embedder().encode([user_q], normalize_embeddings=True)[0]) + 0.5 * kw
+        top = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
+        if not groq_key.strip():
+            st.error("Enter Groq API Key in sidebar!")
+        else:
+            ans = ask_groq(groq_key, user_q, "\n\n".join(chunks[i]["text"] for i in top))
+            if "i don't know" in ans.lower():
+                st.warning(f"**Answer:** {ans}")
+            else:
+                st.success(f"**Answer:**\n\n{ans}")
+        st.subheader("🔍 Top Matched Sections")
+        for r, i in enumerate(top[:4], 1): st.markdown(f"**Rank {r}** — {chunks[i]['source']} (`{scores[i]:.2f}`)"); st.caption(chunks[i]["text"])

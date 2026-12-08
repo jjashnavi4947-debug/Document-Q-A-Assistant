@@ -71,10 +71,10 @@ def clean_query(key, q):
 def ask_groq(key, q, ctx):
     client = Groq(api_key=key.strip())
     sys = (
-        "You are a precise Document Q&A assistant. Answer ONLY using facts from Context. NEVER repeat the question or question number (like Q2), and NEVER use outside general knowledge.\n"
+        "Answer ONLY using facts from Context. NEVER repeat the question or question number (like Q1, Q2), and NEVER use outside general knowledge.\n"
         "1. If Context has code for the question: output ONLY the exact ```python ``` block.\n"
-        "2. If Context explains the concept (even with different phrasing, e.g. 'NumPy array vs Python list' answers 'why use numpy instead of python lists'): output ONLY 1-2 crisp sentences from Context.\n"
-        "3. Only if Context has NO information related to the question at all, output ONLY: I don't know, this isn't in the document."
+        "2. If Context explains the topic or comparison (for example, 'NumPy array vs Python list' explains 'why use numpy instead of python lists'): output ONLY 1-2 crisp sentences from Context.\n"
+        "3. Only if Context has NO information related to the topic at all, output ONLY: I don't know, this isn't in the document."
     )
     for m in get_models(client):
         try:
@@ -88,7 +88,7 @@ def ask_groq(key, q, ctx):
 with st.sidebar:
     st.header("🔑 Groq API Key")
     groq_key = st.text_input("Enter Groq API Key (gsk_...):", type="password")
-    top_k = st.slider("Top-K Chunks", 5, 15, 12)
+    top_k = st.slider("Top-K Chunks", 10, 30, 25)
 
 mode = st.radio("Document Source:", ["Built-in BookNook Doc", "Upload PDF / TXT"], horizontal=True)
 blobs = (("__DEF__", DEFAULT_DOC.encode()),) if mode == "Built-in BookNook Doc" else tuple((f.name, f.getvalue()) for f in (st.file_uploader("Upload PDF or TXT", type=["pdf", "txt"], accept_multiple_files=True) or []))

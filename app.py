@@ -16,7 +16,7 @@ if "reset_id" not in st.session_state:
 def do_reset():
     st.session_state.reset_id += 1
 
-STOP = {"what", "does", "the", "do", "is", "are", "how", "why", "when", "where", "which", "who", "a", "an", "in", "on", "of", "to", "for", "with", "and", "or", "can", "you", "explain", "tell", "me", "about", "define", "meaning"}
+STOP = {"what", "does", "the", "do", "is", "are", "how", "why", "when", "where", "which", "who", "a", "an", "in", "on", "of", "to", "for", "with", "and", "or", "can", "you", "explain", "tell", "me", "about", "define", "meaning", "only"}
 
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. International shipping takes 7 to 14 business days.
@@ -56,7 +56,7 @@ def get_models(client):
 
 def clean_query(key, q):
     client = Groq(api_key=key.strip())
-    sys = "Fix misheard words in this voice query (rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag, re shape -> reshape). Return ONLY the corrected question."
+    sys = "Remove filler words like 'only' at the start and fix misheard words (rock/rack/rag -> RAG, elm/allen/yellamma -> LLM, grok/grog -> Groq, vizag/vijyak -> Vizag). Return ONLY the corrected question."
     for m in get_models(client):
         try:
             r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=40, messages=[{"role": "system", "content": sys}, {"role": "user", "content": q}])
@@ -68,7 +68,7 @@ def clean_query(key, q):
 
 def ask_groq(key, q, ctx):
     client = Groq(api_key=key.strip())
-    sys = "Output ONLY the bare direct answer from Context with ZERO filler words. If Context mentions or uses the asked function/concept (like reshape, merge, RAG, etc.), explain what it does based ONLY on Context. If Context has code for the question: output ONLY the ```python ``` block. If no code: output ONLY ONE crisp sentence. Only if the Context has NO mention or explanation of the topic at all, output ONLY: I don't know, this isn't in the document."
+    sys = "Output ONLY the bare direct answer from Context with ZERO filler words. Distinguish exact terms (e.g. 'shape' is dimensions/size, NOT 'reshape'). If Context has code for the question: output ONLY the ```python ``` block. If no code: output ONLY ONE crisp sentence. Only if the Context has NO mention or explanation of the asked term at all, output ONLY: I don't know, this isn't in the document."
     for m in get_models(client):
         try:
             r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=200, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
@@ -157,7 +157,7 @@ if learned:
         qw = [w for w in re.findall(r'\w+', final_q.lower()) if len(w) > 1 and w not in STOP]
         if not qw:
             qw = [w for w in re.findall(r'\w+', final_q.lower()) if len(w) > 1]
-        kw = np.array([sum(1 for w in qw if w in c["text"].lower()) / max(1, len(qw)) for c in chunks])
+        kw = np.array([sum(1 for w in qw if re.search(rf'\b{re.escape(w)}\b', c["text"].lower())) / max(1, len(qw)) for c in chunks])
         scores = 0.45 * (embs @ load_embedder().encode([final_q], normalize_embeddings=True)[0]) + 0.55 * kw
         top = np.argsort(scores)[::-1][:min(top_k, len(chunks))]
         if scores[top[0]] < 0.12:

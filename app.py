@@ -111,11 +111,11 @@ if learned:
     if q_mode == "🎙️ Voice-to-Text":
         components.html("""
         <div style="font-family:sans-serif;">
-          <button id="b" onclick="go()" style="background:linear-gradient(135deg,#4F46E5,#2563EB);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-weight:600;cursor:pointer;font-size:13px;">🎙️ Speak Now</button>
-          <div id="s" style="margin-top:8px;font-size:14px;color:#1E293B;font-weight:500;">Click Speak Now → speak full question → click Stop & Search</div>
+          <button id="b" onclick="go()" style="background:linear-gradient(135deg,#4F46E5,#2563EB);color:#fff;border:none;padding:9px 20px;border-radius:8px;font-weight:600;cursor:pointer;font-size:13px;">🎙️ Speak</button>
+          <div id="s" style="margin-top:8px;font-size:14px;color:#1E293B;font-weight:500;">Click Speak and start talking...</div>
         </div>
         <script>
-        let rec=null, finalized='', inter='';
+        let rec=null, tmr=null, finalized='', inter='';
         function fillReact(box, val){
           const lastVal = box.value;
           box.value = val;
@@ -131,7 +131,7 @@ if learned:
           if(!SR){s.innerText='Use Chrome/Edge';return;}
           finalized=''; inter='';
           rec=new SR(); rec.lang='en-US'; rec.continuous=true; rec.interimResults=true;
-          b.style.background='#DC2626'; b.innerText='⏹️ Stop & Search'; s.innerText='🎙️ Listening... (Speak full question, then click Stop & Search)';
+          b.style.background='#059669'; b.innerText='🟢 Listening...'; s.innerText='🎙️ Listening...';
           rec.onresult=(e)=>{
             inter='';
             for(let i=e.resultIndex;i<e.results.length;i++){
@@ -139,10 +139,16 @@ if learned:
               if(e.results[i].isFinal) finalized += ' ' + t.trim();
               else inter += t;
             }
-            s.innerText='🗣️ '+(finalized+' '+inter).trim();
+            const live=(finalized+' '+inter).trim();
+            s.innerText='🗣️ '+live;
+            const box=[...window.parent.document.querySelectorAll('input[type="text"]')].pop();
+            if(box) fillReact(box, live);
+            clearTimeout(tmr);
+            tmr=setTimeout(()=>{ try{rec.stop();}catch(err){} }, 3500);
           };
           rec.onend=()=>{
-            b.style.background='linear-gradient(135deg,#4F46E5,#2563EB)'; b.innerText='🎙️ Speak Now'; rec=null;
+            clearTimeout(tmr);
+            b.style.background='linear-gradient(135deg,#4F46E5,#2563EB)'; b.innerText='🎙️ Speak'; rec=null;
             const txt=(finalized+' '+inter).trim();
             if(txt){
               s.innerText='✅ '+txt;
@@ -176,4 +182,3 @@ if learned:
             else:
                 st.success(f"**Answer:**\n\n{ans}")
         st.subheader("🔍 Top Matched Sections")
-        for r, i in enumerate(top[:4], 1): st.markdown(f"**Rank {r}** — {chunks[i]['source']} (`{scores[i]:.2f}`)"); st.caption(chunks[i]["text"])

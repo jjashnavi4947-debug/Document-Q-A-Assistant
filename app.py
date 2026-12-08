@@ -13,6 +13,9 @@ st.set_page_config(page_title="Voice & Text Document Q&A (RAG)", page_icon="🎙
 st.title("🎙️ Voice & Text Document Q&A Assistant (RAG)")
 st.write("Upload any PDF/TXT or use the built-in BookNook document—type OR speak your question.")
 
+if "mic_key" not in st.session_state:
+    st.session_state.mic_key = 0
+
 DEFAULT_DOC = """BookNook was founded in 2015 as a small online bookstore specializing in independent and self-published authors. Today we carry over 40,000 titles across fiction, non-fiction, and children's books.
 
 Standard shipping takes 3 to 5 business days and is free on orders over \$30. Orders under \$30 have a flat shipping fee of \$4.99. International shipping takes 7 to 14 business days.
@@ -112,11 +115,19 @@ if chunks:
     if ask_mode == "⌨️ Type":
         user_q = st.text_input("Enter your question:")
     else:
-        audio = st.audio_input("Click mic & speak:")
+        col1, col2 = st.columns([4, 1])
+        with col1:
+            audio = st.audio_input("Click mic & speak:", key=f"mic_{st.session_state.mic_key}")
+        with col2:
+            st.write("")
+            st.write("")
+            if st.button("🔄 Reset Mic"):
+                st.session_state.mic_key += 1
+                st.rerun()
         if audio and groq_key.strip():
             with st.spinner("Transcribing..."):
                 spoken = transcribe_voice(groq_key, audio)
-            user_q = st.text_input("🗣️ Transcribed (edit if needed):", value=spoken)
+            user_q = st.text_input("🗣️ Transcribed (edit if needed):", value=spoken, key=f"q_{st.session_state.mic_key}")
 
     if user_q.strip():
         qv = vec.transform([user_q])

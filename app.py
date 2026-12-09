@@ -74,14 +74,14 @@ def ask_groq(key, q, ctx):
     client, models = get_fast_models(key)
     sys = (
         "You are a precise Document Q&A assistant. Answer ONLY using facts explicitly present in Context.\n"
-        "1. NEVER repeat the question or question number (like Q1, Q2) and NEVER use outside general knowledge.\n"
+        "1. NEVER repeat any sentence, question, or question number (like Q1, Q2) and NEVER use outside general knowledge.\n"
         "2. If Context has code for the asked question: output ONLY the exact ```python ``` code block.\n"
-        "3. If Context explains the concept or comparison (even if phrased differently, e.g. 'NumPy array vs Python list' answers 'why use numpy instead of python lists'): output 1-2 COMPLETE, crisp sentences from Context without cutting off.\n"
+        "3. If Context explains the concept or comparison: output 1-2 COMPLETE, crisp sentences from Context without cutting off or repeating.\n"
         "4. Only if Context has NO mention or explanation of the asked topic at all, output ONLY: I don't know, this isn't in the document."
     )
     for m in models:
         try:
-            r = client.chat.completions.create(model=m, temperature=0.0, max_tokens=500, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
+            r = client.chat.completions.create(model=m, temperature=0.0, frequency_penalty=0.6, max_tokens=500, messages=[{"role": "system", "content": sys}, {"role": "user", "content": f"Context:\n{ctx}\n\nQuestion: {q}"}])
             if r.choices[0].message.content.strip():
                 return r.choices[0].message.content.strip()
         except Exception:
